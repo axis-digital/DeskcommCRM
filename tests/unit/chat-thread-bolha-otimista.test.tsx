@@ -184,3 +184,49 @@ describe("ChatThread — bolha otimista do anexo", () => {
     expect(estado.descartar).toHaveBeenCalledWith("k-1");
   });
 });
+
+describe("ChatThread — eco do próprio envio", () => {
+  const ECO = {
+    id: "m-eco",
+    sent_via: "external_device",
+    sent_by_user_id: null,
+    external_id: "3EB0AAAA",
+    body: "Olá, tudo bem?",
+    created_at: "2026-10-14T12:00:01.500Z",
+    sent_at: "2026-10-14T12:00:01.500Z",
+  } as const;
+
+  beforeEach(() => {
+    qc = new QueryClient();
+    Element.prototype.scrollIntoView = vi.fn();
+    estado.mensagens = [];
+    estado.pendentes = [];
+  });
+  afterEach(() => {
+    Element.prototype.scrollIntoView = original;
+  });
+
+  const bolhas = () => document.querySelectorAll('[data-testid="message-bubble"]').length;
+
+  it("envio em voo + eco do WhatsApp: uma bolha só, e o rótulo 'Celular' não aparece", () => {
+    estado.mensagens = [
+      msg("m-crm", { status: "queued", body: "Olá, tudo bem?" }),
+      msg(ECO.id, ECO),
+    ];
+    render(<ChatThread conversationId="c-1" />, { wrapper });
+
+    expect(bolhas()).toBe(1);
+    expect(screen.queryByText("Celular")).not.toBeInTheDocument();
+  });
+
+  it("o envio terminou e a linha do celular continua existindo: ela aparece (era mensagem de verdade)", () => {
+    estado.mensagens = [
+      msg("m-crm", { status: "sent", external_id: "3EB0BBBB", body: "Olá, tudo bem?" }),
+      msg(ECO.id, ECO),
+    ];
+    render(<ChatThread conversationId="c-1" />, { wrapper });
+
+    expect(bolhas()).toBe(2);
+    expect(screen.getByText("Celular")).toBeInTheDocument();
+  });
+});
