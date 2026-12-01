@@ -12,6 +12,9 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type { WahaPayload } from "./envelope";
 import {
+  FATOR_DA_PAUSA,
+  PAUSA_MAXIMA_ENTRE_LOTES_MS,
+  PAUSA_MINIMA_ENTRE_LOTES_MS,
   diasDeHistoricoDoAmbiente,
   importarEmRodadas,
   importarHistoricoDaSessao,
@@ -195,6 +198,89 @@ describe("importarHistoricoDaSessao — uma rodada", () => {
     await expect(
       importarHistoricoDaSessao({ admin, client }, sessao, { dias: 30, agora: AGORA }),
     ).rejects.toThrow(/historico_lote/);
+  });
+});
+
+describe("importarHistoricoDaSessao — freio por lote", () => {
+  /** N mensagens distintas num só chat, dentro da janela. */
+  function clienteComMensagens(n: number) {
+    const mensagens = Array.from({ length: n }, (_, i) =>
+      gowsInbound({ id: `false_${LID}@lid_ID${String(i).padStart(6, "0")}` }),
+    );
+    return {
+      listarChats: vi.fn(async (_s: string, p: { offset: number }) =>
+        p.offset === 0 ? [{ chatId: CHAT_DA_LISTA, ultimaEm: agoraS }] : [],
+      ),
+      listarMensagensDoChat: vi.fn(async (_s: string, _c: string, p: { offset: number }) =>
+        mensagens.slice(p.offset, p.offset + 200),
+      ),
+    };
+  }
+
+  /** Relógio falso: o banco "demora" `ms` por lote, e `esperar` soma a pausa pedida. */
+  function relogioFalso(msDoBancoPorLote: number) {
+    let t = 0;
+    const pausas: number[] = [];
+    const lotes: LinhaDeHistorico[][] = [];
+    const admin = {
+      rpc: vi.fn(async (_nome: string, args: { p_mensagens: LinhaDeHistorico[] }) => {
+        t += msDoBancoPorLote;
+        lotes.push(args.p_mensagens);
+        const n = args.p_mensagens.length;
+        return { data: { inseridas: n, duplicadas: 0, ignoradas: 0 }, error: null };
+      }),
+    } as unknown as SupabaseClient;
+    return {
+      admin,
+      lotes,
+      pausas,
+      relogio: () => t,
+      esperar: async (ms: number) => {
+        pausas.push(ms);
+        t += ms;
+      },
+    };
+  }
+
+  async function rodar(n: number, msDoBanco: number) {
+    const f = relogioFalso(msDoBanco);
+    await importarHistoricoDaSessao(
+      { admin: f.admin, client: clienteComMensagens(n), esperar: f.esperar, relogio: f.relogio },
+      sessao,
+      { dias: 30, agora: AGORA },
+    );
+    return f;
+  }
+
+  it("grava em lotes de no máximo 100 linhas", async () => {
+    const f = await rodar(250, 10);
+    expect(f.lotes.map((l) => l.length)).toEqual([100, 100, 50]);
+  });
+
+  it("espera entre um lote e o próximo, e não depois do último", async () => {
+    const f = await rodar(250, 10);
+    expect(f.lotes).toHaveLength(3);
+    expect(f.pausas).toHaveLength(2);
+  });
+
+  it("banco rápido: a pausa é o piso", async () => {
+    const f = await rodar(250, 10);
+    expect(f.pausas).toEqual([PAUSA_MINIMA_ENTRE_LOTES_MS, PAUSA_MINIMA_ENTRE_LOTES_MS]);
+  });
+
+  it("banco lento: a pausa cresce com o tempo do lote (a importação desacelera sozinha)", async () => {
+    const f = await rodar(250, 1_000);
+    expect(f.pausas).toEqual([1_000 * FATOR_DA_PAUSA, 1_000 * FATOR_DA_PAUSA]);
+  });
+
+  it("a pausa nunca passa do teto, mesmo com o banco travado", async () => {
+    const f = await rodar(250, 60_000);
+    expect(f.pausas).toEqual([PAUSA_MAXIMA_ENTRE_LOTES_MS, PAUSA_MAXIMA_ENTRE_LOTES_MS]);
+  });
+
+  it("não tem pausa quando cabe num lote só", async () => {
+    const f = await rodar(40, 10);
+    expect(f.pausas).toEqual([]);
   });
 });
 
