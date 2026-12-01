@@ -85,10 +85,11 @@ const MAX_DIAS = 3650;
  * 5–50/min no uso normal) e o banco e o PostgREST do CRM inteiro ficavam sob
  * carga — o atendimento das outras contas ficou lento.
  *
- * Depois de cada lote que GRAVOU algo, a rodada espera `FATOR_DA_PAUSA` vezes o
- * tempo que o banco levou nele (entre o piso e o teto), e a espera acontece
- * antes do PRÓXIMO lote — nunca depois do último da rodada, e nunca por lote
- * que só trouxe duplicadas. É um freio ADAPTATIVO: desacelera sozinho quando o
+ * Depois de cada lote a rodada espera `FATOR_DA_PAUSA` vezes o tempo que o
+ * banco levou nele (entre o piso e o teto), e a espera acontece antes do
+ * PRÓXIMO lote — nunca depois do último da rodada. Vale também para lote só de
+ * duplicadas: `fn_importar_historico_wa` ainda resolve contato e conversa e faz
+ * duas consultas por linha antes de descartá-la. É um freio ADAPTATIVO: desacelera sozinho quando o
  * banco já está ocupado. Dentro da faixa proporcional (lote de até
  * `PAUSA_MAXIMA / FATOR` = 2,5 s) a importação ocupa o banco por no máximo
  * 1/(1+FATOR) do tempo; acima disso a pausa fica no teto e a ocupação passa
@@ -263,9 +264,7 @@ export async function importarHistoricoDaSessao(
     total.inseridas += r.inseridas;
     total.duplicadas += r.duplicadas;
     total.ignoradas += r.ignoradas;
-    // Lote só de duplicadas (rodada que repassa o que já foi gravado) não
-    // escreveu nada: não há o que aliviar no banco.
-    if (r.inseridas > 0) pausaPendenteMs = pausaAposLote(relogio() - inicio);
+    pausaPendenteMs = pausaAposLote(relogio() - inicio);
   };
 
   for (let offset = 0; ; offset += TAMANHO_DA_PAGINA_DE_CHATS) {

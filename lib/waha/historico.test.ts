@@ -288,10 +288,34 @@ describe("importarHistoricoDaSessao — freio por lote", () => {
     expect((await rodar(200, 10)).pausas).toHaveLength(1);
   });
 
-  it("lote que só trouxe duplicadas não pede pausa: não houve escrita a aliviar", async () => {
+  it("lote só de duplicadas também pausa: a função ainda consulta e atualiza contato por linha", async () => {
     const f = await rodar(250, 10, true);
     expect(f.lotes).toHaveLength(3);
-    expect(f.pausas).toEqual([]);
+    expect(f.pausas).toEqual([PAUSA_MINIMA_ENTRE_LOTES_MS, PAUSA_MINIMA_ENTRE_LOTES_MS]);
+  });
+
+  it("a pausa vem ENTRE os lotes: lote, pausa, lote, pausa, lote", async () => {
+    const eventos: string[] = [];
+    const f = relogioFalso(10);
+    const rpc = (f.admin as unknown as { rpc: (...a: unknown[]) => Promise<unknown> }).rpc;
+    (f.admin as unknown as { rpc: unknown }).rpc = vi.fn(async (...a: unknown[]) => {
+      eventos.push("lote");
+      return rpc(...a);
+    });
+    await importarHistoricoDaSessao(
+      {
+        admin: f.admin,
+        client: clienteComMensagens(250),
+        esperar: async (ms: number) => {
+          eventos.push("pausa");
+          await f.esperar(ms);
+        },
+        relogio: f.relogio,
+      },
+      sessao,
+      { dias: 30, agora: AGORA },
+    );
+    expect(eventos).toEqual(["lote", "pausa", "lote", "pausa", "lote"]);
   });
 
   it("não tem pausa quando cabe num lote só", async () => {
