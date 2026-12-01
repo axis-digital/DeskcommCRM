@@ -77,6 +77,11 @@ a release trouxe migration, o retorno do schema é restaurar o dump do passo 2 (
 |---|---|---|---|---|---|
 | 2026-11-05 | release 0 (host) | `4483e76f0` | — (sem digest; ver tabela acima) | — | `axis-rollback-20261028` |
 | 2026-11-06 | `1.94.1` (CI, por digest) | `4483e76f0` | app `407966240bd2…`, worker `652f8a668f04…`, scheduler `e3daafb92159…` (completos na tabela "Release 0") | nenhuma (mesmo commit e mesmo schema) | `deskcomm-{app,worker,scheduler}:axis-rollback-20261106` e o dump `baseline-20261106-0203.dump` |
+| 2026-11-30 | `main` (CI, por digest), `APP_VERSION=b15cf49` | `b15cf491c6` (PR #80) | app `0aa31b324d8b…`, worker `3d7752b82726…`, scheduler `e446f7052ec1…` (completos na seção "Promoção de 2026-11-30") | nenhuma (`supabase/migrations` e os arquivos de compose iguais entre `917a073` e `b15cf491c6`) | `deskcomm-{app,worker,scheduler}:axis-rollback-20261130` e o override anterior em `/root/backups/deskcomm/` |
+
+A tabela não tem linha da promoção que antecedeu a de 2026-11-30 (produção rodava `917a073`, o merge do upstream
+de 26/11; app `90d089b6b085…`, worker `745873df0d68…`, scheduler `7c22887d8bc1…`, lidos do cabeçalho do override
+que foi trocado). Ela foi feita sem registro aqui.
 
 ### Promoção de 2026-11-06 (produção)
 
@@ -105,6 +110,33 @@ o override os substitui).
 **Para voltar:** retirar `docker-compose.prod-ci.yml` de `COMPOSE_EXTRA_FILES` (a cópia do `.env` anterior está em
 `/root/backups/deskcomm/`) e subir `app worker scheduler` de novo com os mesmos arquivos de compose; as imagens
 `deskcomm-*:axis` e `:axis-rollback-20261106` seguem no host. Esta troca não alterou o banco.
+
+### Promoção de 2026-11-30 (produção)
+
+Correção do balão duplicado "Celular" no inbox (PR #80, `fix(inbox): o eco do próprio envio não aparece como
+segundo balão`), levada à produção **sem passar pelo staging**, por decisão do dono. A `main` estava 8 commits à
+frente de produção (`917a073`), todos da transcrição de áudio por clique (PR #78, que já rodava no staging em
+`31ff5f3`); essa funcionalidade subiu junto.
+
+| Passo | Resultado medido |
+|---|---|
+| Entrada | PR #80 com 31 checks verdes (0 falhos), merge `b15cf491c6`; o CI publicou as três imagens e as etiquetas `org.opencontainers.image.revision` das três puxadas por digest dão `b15cf491c60c1c9352e90caa3f45866d13e7cd68` |
+| Digests | app `sha256:0aa31b324d8bd552e5fbe155af2b6c235be7933f0014fd83fac83e8b9f2e0cb2`, worker `sha256:3d7752b8272629b81b9c758ea5f30ef9afb3c3e5ecdcb2a8c400a5e57a6d4d0f`, scheduler `sha256:e446f7052ec182c7c076dc6dbd650fa2b34623ec39fbf1796ef6dfe0c8c0fa29` |
+| Ponto de volta | tags `deskcomm-{app,worker,scheduler}:axis-rollback-20261130` nas imagens em uso antes da troca; cópia do override em `/root/backups/deskcomm/docker-compose.prod-ci.yml.antes-20261130` e do `.env` em `/root/backups/deskcomm/env.antes-20261130`; sem migration, então o dump diário do host (`baseline-20261130-0130.dump`) não foi refeito |
+| Composição | `docker compose --project-directory /root/projects/DeskcommCRM -p deskcommcrm`, com `docker-compose.prod.yml` e `docker-compose.single-server.yml` **do snapshot** `/root/orca/deployments/deskcomm-pr75-20261125/source-917a0738cd8c3d0ff58ae1f24db6078407dcc7ca/` mais `docker-compose.axis.yml` e `docker-compose.prod-ci.yml` de `/root/projects/DeskcommCRM`. Conferido com `config` antes de aplicar: só as três imagens nossas mudaram |
+| Execução | `up -d --no-deps app worker scheduler` |
+| Saúde | os três `healthy`, 0 reinícios; `APP_VERSION=b15cf49`; `/` 200, `/app` 307, `/api/v1/health` 200 com Supabase, Redis e WAHA ok; 0 linhas com `error`/`fatal` nos 2 minutos seguintes do log do `app` |
+
+O que **não** foi provado: o envio de uma mensagem real em produção sem o balão "Celular" (a causa foi lida no
+código e no print do inbox, sem repro ao vivo), os logs do `worker` e do `scheduler` depois da troca, e a
+transcrição por clique em produção.
+
+**Para voltar:** restaurar `/root/backups/deskcomm/docker-compose.prod-ci.yml.antes-20261130` sobre
+`/root/projects/DeskcommCRM/docker-compose.prod-ci.yml` e repetir o `up -d --no-deps app worker scheduler` com os
+mesmos arquivos de compose. Esta troca não alterou o banco.
+
+Atenção para a próxima promoção: os arquivos-base do compose de produção vêm de um diretório de deployment
+(`/root/orca/deployments/...`), não do clone. Se esse diretório for removido, o `up` deixa de resolver.
 
 ## Staging
 
