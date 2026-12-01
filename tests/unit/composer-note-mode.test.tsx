@@ -28,14 +28,22 @@ const UPLOAD_DE_NOTA = {
 };
 
 vi.mock("@/hooks/inbox/useSendMessage", () => ({
-  useSendMessage: () => ({ mutate: sendMock, isPending: false }),
+  useSendMessage: () => ({
+    mutate: sendMock,
+    mutateAsync: async (payload: unknown) => sendMock(payload),
+    isPending: false,
+  }),
 }));
 const enviarMock = vi.fn();
 vi.mock("@/hooks/inbox/useEnviosDeMidia", () => ({
   useEnviosDeMidia: () => ({ enviar: enviarMock, pendentes: [], tentarDeNovo: vi.fn(), descartar: vi.fn() }),
 }));
 vi.mock("@/hooks/inbox/useCreateNote", () => ({
-  useCreateNote: () => ({ mutate: createNoteMock, isPending: false }),
+  useCreateNote: () => ({
+    mutate: createNoteMock,
+    mutateAsync: async (payload: unknown) => createNoteMock(payload),
+    isPending: false,
+  }),
 }));
 vi.mock("@/hooks/inbox/useUploadMedia", () => ({
   useUploadMedia: () => ({ mutateAsync: uploadMock, isPending: false }),
@@ -153,7 +161,6 @@ describe("Composer + modo nota interna", () => {
             media_size_bytes: 3,
           },
         }),
-        expect.anything(),
       ),
     );
     // A asserção que importa: nada saiu pelo caminho de mensagem.
