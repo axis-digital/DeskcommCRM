@@ -85,11 +85,15 @@ const MAX_DIAS = 3650;
  * 5–50/min no uso normal) e o banco e o PostgREST do CRM inteiro ficavam sob
  * carga — o atendimento das outras contas ficou lento.
  *
- * Depois de cada lote gravado a rodada espera `FATOR_DA_PAUSA` vezes o tempo que
- * o banco levou nele (limitado entre o piso e o teto). É um freio ADAPTATIVO:
- * a importação ocupa o banco por no máximo ~1/(1+FATOR) do tempo, e desacelera
- * sozinha quando o banco já está ocupado. O piso garante respiro mesmo com o
- * banco rápido; o teto impede que um lote lento paralise a rodada.
+ * Depois de cada lote que GRAVOU algo, a rodada espera `FATOR_DA_PAUSA` vezes o
+ * tempo que o banco levou nele (entre o piso e o teto), e a espera acontece
+ * antes do PRÓXIMO lote — nunca depois do último da rodada, e nunca por lote
+ * que só trouxe duplicadas. É um freio ADAPTATIVO: desacelera sozinho quando o
+ * banco já está ocupado. Dentro da faixa proporcional (lote de até
+ * `PAUSA_MAXIMA / FATOR` = 2,5 s) a importação ocupa o banco por no máximo
+ * 1/(1+FATOR) do tempo; acima disso a pausa fica no teto e a ocupação passa
+ * desse valor — o teto é uma escolha consciente para um lote lento não parar a
+ * rodada, e não uma garantia de ocupação.
  */
 export const PAUSA_MINIMA_ENTRE_LOTES_MS = 300;
 export const PAUSA_MAXIMA_ENTRE_LOTES_MS = 5_000;
@@ -244,16 +248,24 @@ export async function importarHistoricoDaSessao(
   const esperar = deps.esperar ?? esperarDeVerdade;
   const relogio = deps.relogio ?? Date.now;
 
-  // `comPausa`: o freio vale entre lotes; o último da rodada não espera ninguém.
-  const descarregar = async (comPausa: boolean) => {
+  // A pausa do lote anterior é paga aqui, antes de gravar o próximo: assim o
+  // último lote da rodada nunca espera ninguém.
+  let pausaPendenteMs = 0;
+  const descarregar = async () => {
     if (lote.length === 0) return;
+    if (pausaPendenteMs > 0) {
+      await esperar(pausaPendenteMs);
+      pausaPendenteMs = 0;
+    }
     const inicio = relogio();
     const r = await gravarLote(deps.admin, sessao, lote);
     lote = [];
     total.inseridas += r.inseridas;
     total.duplicadas += r.duplicadas;
     total.ignoradas += r.ignoradas;
-    if (comPausa) await esperar(pausaAposLote(relogio() - inicio));
+    // Lote só de duplicadas (rodada que repassa o que já foi gravado) não
+    // escreveu nada: não há o que aliviar no banco.
+    if (r.inseridas > 0) pausaPendenteMs = pausaAposLote(relogio() - inicio);
   };
 
   for (let offset = 0; ; offset += TAMANHO_DA_PAGINA_DE_CHATS) {
@@ -291,7 +303,7 @@ export async function importarHistoricoDaSessao(
             const linha = lido.success ? paraLinhaDeHistorico(lido.data, chat.chatId) : null;
             if (!linha || Date.parse(linha.sent_at) < desde * 1000) continue;
             lote.push(linha);
-            if (lote.length >= TAMANHO_DO_LOTE) await descarregar(true);
+            if (lote.length >= TAMANHO_DO_LOTE) await descarregar();
           }
           if (pagina.length < TAMANHO_DA_PAGINA_DE_MENSAGENS) break;
         }
@@ -306,7 +318,7 @@ export async function importarHistoricoDaSessao(
     }
     if (passouDaJanela || chats.length < TAMANHO_DA_PAGINA_DE_CHATS) break;
   }
-  await descarregar(false);
+  await descarregar();
   return total;
 }
 

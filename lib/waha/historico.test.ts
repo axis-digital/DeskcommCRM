@@ -218,7 +218,7 @@ describe("importarHistoricoDaSessao — freio por lote", () => {
   }
 
   /** Relógio falso: o banco "demora" `ms` por lote, e `esperar` soma a pausa pedida. */
-  function relogioFalso(msDoBancoPorLote: number) {
+  function relogioFalso(msDoBancoPorLote: number, soDuplicadas = false) {
     let t = 0;
     const pausas: number[] = [];
     const lotes: LinhaDeHistorico[][] = [];
@@ -227,7 +227,12 @@ describe("importarHistoricoDaSessao — freio por lote", () => {
         t += msDoBancoPorLote;
         lotes.push(args.p_mensagens);
         const n = args.p_mensagens.length;
-        return { data: { inseridas: n, duplicadas: 0, ignoradas: 0 }, error: null };
+        return {
+          data: soDuplicadas
+            ? { inseridas: 0, duplicadas: n, ignoradas: 0 }
+            : { inseridas: n, duplicadas: 0, ignoradas: 0 },
+          error: null,
+        };
       }),
     } as unknown as SupabaseClient;
     return {
@@ -242,8 +247,8 @@ describe("importarHistoricoDaSessao — freio por lote", () => {
     };
   }
 
-  async function rodar(n: number, msDoBanco: number) {
-    const f = relogioFalso(msDoBanco);
+  async function rodar(n: number, msDoBanco: number, soDuplicadas = false) {
+    const f = relogioFalso(msDoBanco, soDuplicadas);
     await importarHistoricoDaSessao(
       { admin: f.admin, client: clienteComMensagens(n), esperar: f.esperar, relogio: f.relogio },
       sessao,
@@ -276,6 +281,17 @@ describe("importarHistoricoDaSessao — freio por lote", () => {
   it("a pausa nunca passa do teto, mesmo com o banco travado", async () => {
     const f = await rodar(250, 60_000);
     expect(f.pausas).toEqual([PAUSA_MAXIMA_ENTRE_LOTES_MS, PAUSA_MAXIMA_ENTRE_LOTES_MS]);
+  });
+
+  it("lote completo que é o último da rodada não espera (fronteira de 100 e de 200)", async () => {
+    expect((await rodar(100, 10)).pausas).toEqual([]);
+    expect((await rodar(200, 10)).pausas).toHaveLength(1);
+  });
+
+  it("lote que só trouxe duplicadas não pede pausa: não houve escrita a aliviar", async () => {
+    const f = await rodar(250, 10, true);
+    expect(f.lotes).toHaveLength(3);
+    expect(f.pausas).toEqual([]);
   });
 
   it("não tem pausa quando cabe num lote só", async () => {
