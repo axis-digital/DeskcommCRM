@@ -26,6 +26,20 @@ import { usePrefetchPorIntencao } from "@/hooks/navigation/prefetchPorIntencao";
 
 const CHAVE_GRUPOS_FECHADOS = "sidebar-grupos-fechados";
 
+/**
+ * O item da tela aberta tem UM sinal: fundo neutro + barra de 2 px na cor de
+ * destaque à esquerda. Antes era o fundo sólido da marca, que somado ao anel de
+ * foco parecia dois sinais (borda + fundo) — e o anel parecia preso após o clique.
+ */
+const ITEM_ATIVO = "bg-muted text-foreground shadow-[inset_2px_0_0_var(--color-accent)]";
+const ITEM_INATIVO = "text-muted-foreground hover:bg-accent/50 hover:text-foreground";
+/**
+ * O anel de foco só existe em `focus-visible` (teclado). Fora dele o contorno é
+ * transparente, então o clique do mouse não deixa nada em volta do item.
+ */
+const FOCO_DO_ITEM =
+  "outline-hidden focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent-500";
+
 interface SidebarContentProps {
   collapsed: boolean;
   showCollapseControl?: boolean;
@@ -404,9 +418,8 @@ export function SidebarContent({
                             // atributo e sem `:not()` (#4463).
                             isActive && CLASSE_DO_ITEM_ATIVO,
                             "relative flex items-center gap-3 rounded-md px-3 py-1 text-sm transition-colors",
-                            isActive
-                              ? "bg-accent text-accent-foreground"
-                              : "text-muted-foreground hover:bg-accent/50 hover:text-foreground",
+                            FOCO_DO_ITEM,
+                            isActive ? ITEM_ATIVO : ITEM_INATIVO,
                             collapsed && "justify-center px-2",
                           )}
                         >
@@ -442,9 +455,8 @@ export function SidebarContent({
                           classeDoItem(group.hub.href),
                           pathname === group.hub.href && CLASSE_DO_ITEM_ATIVO,
                           "flex items-center gap-3 rounded-md px-3 py-1 text-sm transition-colors",
-                          pathname === group.hub.href
-                            ? "bg-accent text-accent-foreground"
-                            : "text-muted-foreground hover:bg-accent/50 hover:text-foreground",
+                          FOCO_DO_ITEM,
+                          pathname === group.hub.href ? ITEM_ATIVO : ITEM_INATIVO,
                           collapsed && "justify-center px-2",
                         )}
                       >
@@ -471,9 +483,8 @@ export function SidebarContent({
               "mb-0.5 flex items-center gap-3 rounded-md px-3 py-1 text-sm transition-colors",
               classeDoItem(rodape.href),
               pathname.startsWith(rodape.href) && CLASSE_DO_ITEM_ATIVO,
-              pathname.startsWith(rodape.href)
-                ? "bg-accent text-accent-foreground"
-                : "text-muted-foreground hover:bg-accent/50 hover:text-foreground",
+              FOCO_DO_ITEM,
+              pathname.startsWith(rodape.href) ? ITEM_ATIVO : ITEM_INATIVO,
               collapsed && "justify-center px-2",
             )}
           >
@@ -496,9 +507,8 @@ export function SidebarContent({
               "mb-0.5 flex items-center gap-3 rounded-md px-3 py-1 text-sm transition-colors",
               classeDoItem(ajuda.href),
               pathname.startsWith(ajuda.href) && CLASSE_DO_ITEM_ATIVO,
-              pathname.startsWith(ajuda.href)
-                ? "bg-accent text-accent-foreground"
-                : "text-muted-foreground hover:bg-accent/50 hover:text-foreground",
+              FOCO_DO_ITEM,
+              pathname.startsWith(ajuda.href) ? ITEM_ATIVO : ITEM_INATIVO,
               collapsed && "justify-center px-2",
             )}
           >
