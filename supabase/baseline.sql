@@ -85324,6 +85324,14 @@ grant select on table public.storage_redaction_queue to authenticated;
 -- acompanhamento dele: no máximo uma por negócio, sem escrita direta pela sessão.
 
 -- ── Categoria (vocabulário fechado, mas nullable: legado e integrações antigas ficam sem) ──
+-- O bloco da 9414 (as três colunas do não comercial) vive MAIS ABAIXO no arquivo,
+-- depois da varredura de anon. Como este apêndice precisa ficar ACIMA dela (cria
+-- função), garante as colunas aqui antes de usá-las — `if not exists`, então a
+-- 9414 roda logo depois sem conflito.
+alter table public.crm_leads
+  add column if not exists nao_comercial_em timestamptz,
+  add column if not exists nao_comercial_motivo text,
+  add column if not exists nao_comercial_por uuid;
 alter table public.crm_leads
   add column if not exists nao_comercial_tipo text;
 

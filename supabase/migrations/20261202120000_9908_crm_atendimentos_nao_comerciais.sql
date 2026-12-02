@@ -4,6 +4,12 @@
 -- acompanhamento dele: no máximo uma por negócio, sem escrita direta pela sessão.
 
 -- ── Categoria (vocabulário fechado, mas nullable: legado e integrações antigas ficam sem) ──
+-- A 9414 já criou as três colunas do não comercial; repetir com `if not exists`
+-- mantém este arquivo aplicável sobre um banco que só recebeu o baseline antigo.
+alter table public.crm_leads
+  add column if not exists nao_comercial_em timestamptz,
+  add column if not exists nao_comercial_motivo text,
+  add column if not exists nao_comercial_por uuid;
 alter table public.crm_leads
   add column if not exists nao_comercial_tipo text;
 
