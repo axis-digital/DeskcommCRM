@@ -31,8 +31,9 @@ vi.mock("@/hooks/auth/AuthProvider", () => ({
   useActiveOrg: () => ({ role: "agent" }),
   usePermission: () => true,
 }));
+const { invalidar } = vi.hoisted(() => ({ invalidar: vi.fn(async () => undefined) }));
 vi.mock("@tanstack/react-query", () => ({
-  useQueryClient: () => ({ invalidateQueries: vi.fn(async () => undefined) }),
+  useQueryClient: () => ({ invalidateQueries: invalidar }),
 }));
 vi.mock("@/hooks/leads/useLeadTimeline", () => ({
   useLeadTimeline: () => ({
@@ -120,10 +121,11 @@ function montar(over: Partial<Lead> = {}) {
 beforeEach(() => {
   vi.mocked(apiClient.post).mockReset();
   vi.mocked(apiClient.delete).mockReset();
+  invalidar.mockClear();
 });
 
 describe("#4191 item 1 — a ficha do negócio chama a rota", () => {
-  it("classifica pelo botão da ficha, com o motivo digitado no corpo do POST", async () => {
+  it("classifica pelo motivo aprovado e detalhamento, sem tratar indicação como motivo", async () => {
     const user = userEvent.setup();
     vi.mocked(apiClient.post).mockResolvedValue({
       data: { lead: { ...leadBase, nao_comercial_em: "2026-11-19T12:00:00.000Z" } },
@@ -135,10 +137,19 @@ describe("#4191 item 1 — a ficha do negócio chama a rota", () => {
     expect(bloco).toHaveTextContent("Comercial");
 
     await user.click(screen.getByRole("button", { name: "Classificar como não comercial" }));
-    await user.type(screen.getByRole("textbox"), "golpe");
+    const motivo = screen.getByRole("combobox", { name: "Motivo da classificação" });
+    expect(screen.queryByRole("option", { name: "Indicação" })).toBeNull();
+    await user.selectOptions(motivo, "suporte");
+    await user.type(screen.getByRole("textbox", { name: "Detalhamento (opcional)" }), "Acesso ao aplicativo");
     await user.click(screen.getByRole("button", { name: "Confirmar classificação" }));
 
-    expect(apiClient.post).toHaveBeenCalledWith(CAMINHO, { motivo: "golpe" });
+    expect(apiClient.post).toHaveBeenCalledWith(CAMINHO, {
+      tipo: "suporte", motivo: "Acesso ao aplicativo",
+    });
+    expect(invalidar).toHaveBeenCalledWith({ queryKey: ["atendimentos"] });
+    expect(screen.getByRole("link", { name: "Abrir Atendimentos" })).toHaveAttribute(
+      "href", "/app/crm/atendimentos?lead=lead-1",
+    );
   });
 
   it("devolve ao comercial pelo DELETE da mesma rota", async () => {
@@ -160,18 +171,32 @@ describe("#4191 item 1 — a ficha do negócio chama a rota", () => {
     expect(apiClient.delete).toHaveBeenCalledWith(CAMINHO);
   });
 
-  it("o motivo curto é recusado ANTES da rota, com a frase da régua", async () => {
+  it("exige um dos quatro motivos e usa seu rótulo quando não há detalhamento", async () => {
+    const user = userEvent.setup();
+    vi.mocked(apiClient.post).mockResolvedValue({
+      data: { lead: { ...leadBase, nao_comercial_em: "2026-11-19T12:00:00.000Z" } },
+    });
+    montar();
+    await user.click(screen.getByRole("button", { name: "Classificar como não comercial" }));
+    expect(screen.getByRole("button", { name: "Confirmar classificação" })).toBeDisabled();
+    const select = screen.getByRole("combobox", { name: "Motivo da classificação" });
+    expect(Array.from((select as HTMLSelectElement).options).map((o) => o.text)).toEqual([
+      "Selecione o motivo", "Informação geral", "Suporte", "Financeiro", "Outros",
+    ]);
+    await user.selectOptions(select, "financeiro");
+    await user.click(screen.getByRole("button", { name: "Confirmar classificação" }));
+    expect(apiClient.post).toHaveBeenCalledWith(CAMINHO, { tipo: "financeiro", motivo: "Financeiro" });
+  });
+
+  it("detalhamento curto é recusado antes da rota", async () => {
     const user = userEvent.setup();
     montar();
-
     await user.click(screen.getByRole("button", { name: "Classificar como não comercial" }));
-    await user.type(screen.getByRole("textbox"), "ab");
-    await user.click(screen.getByRole("button", { name: "Confirmar classificação" }));
-
+    await user.selectOptions(screen.getByRole("combobox", { name: "Motivo da classificação" }), "outros");
+    await user.type(screen.getByRole("textbox", { name: "Detalhamento (opcional)" }), "ab");
+    expect(screen.getByRole("button", { name: "Confirmar classificação" })).toBeDisabled();
     expect(apiClient.post).not.toHaveBeenCalled();
-    expect(screen.getByRole("status")).toHaveTextContent(
-      "O motivo precisa de pelo menos 3 caracteres.",
-    );
+    expect(screen.getByRole("status")).toHaveTextContent("O motivo precisa de pelo menos 3 caracteres.");
   });
 
   it("negócio encerrado não oferece a ação (a régua do servidor recusaria)", () => {
