@@ -19,6 +19,9 @@ import {
   reverteClassificacaoNaoComercial,
 } from "./classificacao-comercial";
 
+const atendimentoRpc = vi.hoisted(() => ({ rpc: vi.fn() }));
+vi.mock("@/lib/supabase/admin", () => ({ createAdminClient: () => atendimentoRpc }));
+
 vi.mock("@/lib/audit", () => ({ audit: vi.fn(async () => undefined) }));
 vi.mock("@/lib/leads/activity-emitter", () => ({ emitLeadActivity: vi.fn() }));
 vi.mock("@/lib/leads/activity-write-failure", () => ({
@@ -97,8 +100,33 @@ const aberto = (extra: Record<string, unknown> = {}) => ({
 });
 
 beforeEach(() => {
+  atendimentoRpc.rpc.mockReset().mockResolvedValue({
+    data: { lead: aberto({ nao_comercial_em: "2026-12-02T12:00:00Z", nao_comercial_tipo: "suporte" }), demanda: null, ja_estava: false },
+    error: null,
+  });
   vi.mocked(emitLeadActivity).mockReset().mockResolvedValue({ ok: true } as never);
   vi.mocked(audit).mockReset().mockResolvedValue(undefined);
+});
+
+describe("classificação alimenta CRM → Atendimentos atomicamente", () => {
+  it("envia categoria e estado observado à RPC depois de provar a visibilidade do lead", async () => {
+    const { cliente, chamadas } = clienteFalso(aberto());
+    const entrada = { organizationId: ORG, leadId: LEAD, motivo: "Ajuda no aplicativo", tipo: "suporte", actorUserId: ATOR, requestId: "req-atendimento" };
+    await classificaNegocioComoNaoComercial(cliente, entrada);
+    expect(chamadas[0]?.filtros).toContainEqual(["eq", "organization_id", ORG]);
+    expect(atendimentoRpc.rpc).toHaveBeenCalledWith("fn_crm_atendimento_classificar", {
+      p_org: ORG, p_lead: LEAD, p_motivo: "Ajuda no aplicativo", p_tipo: "suporte", p_actor: ATOR, p_expected_status: "open",
+    });
+    expect(chamadas.some((c) => c.patch !== undefined)).toBe(false);
+  });
+
+  it("não chama service role para um lead que a sessão não enxerga", async () => {
+    const { cliente } = clienteFalso(null);
+    const entrada = { organizationId: ORG, leadId: LEAD, motivo: "Ajuda no aplicativo", tipo: "suporte", actorUserId: ATOR, requestId: "req-atendimento" };
+    const resultado = await classificaNegocioComoNaoComercial(cliente, entrada);
+    expect(resultado).toMatchObject({ ok: false, httpStatus: 404 });
+    expect(atendimentoRpc.rpc).not.toHaveBeenCalled();
+  });
 });
 
 describe("#4191 — classificar como não comercial", () => {
