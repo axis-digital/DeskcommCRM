@@ -90,6 +90,11 @@ async function salvarEtapa(page: Page, f: FixtureAtendimentos, estado: string, p
   await page.getByRole("button", { name: "Salvar atendimento", exact: true }).click();
   expect((await resposta).status()).toBe(200);
   await expect.poll(async () => (await demandaDoAtendimento(f)).estado).toBe(estado);
+  // A ficha remonta com a revisão nova quando a lista recarrega (key = lead:revision). Salvar de novo antes
+  // disso envia a revisão antiga e o servidor responde 409. O cartão do quadro vem da mesma renderização:
+  // resolver zera o próximo passo, e o cartão passa a mostrar o texto de "sem próximo passo".
+  await expect(page.getByTestId(`atendimento-card-${f.leadId}`))
+    .toContainText(estado === "resolvida" ? "Definir próximo passo" : passo);
 }
 
 test.describe("CRM → Atendimentos não comerciais", () => {
