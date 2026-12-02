@@ -78,6 +78,9 @@ export async function criarFixtureAtendimentos(): Promise<FixtureAtendimentos> {
     organization_id: organizationId,
     name: `Vendas e suporte QA ${sufixo}`,
     slug: `qa-atendimentos-${sufixo}`,
+    // O calendário do funil só desenha negócios por um campo de DATA declarado no funil;
+    // sem ele a tela diz "este funil não tem campo de data" e a visão não prova nada.
+    settings: { fields: [{ key: "data_prevista", label: "Data prevista", type: "date" }] },
   });
   const stageId = await inserir(db, "crm_stages", {
     organization_id: organizationId,
@@ -106,6 +109,7 @@ export async function criarFixtureAtendimentos(): Promise<FixtureAtendimentos> {
     currency: "BRL",
     status: "open",
     expected_close_date: new Date().toISOString().slice(0, 10),
+    custom_fields: { data_prevista: new Date().toISOString().slice(0, 10) },
   };
   const leadId = await inserir(db, "crm_leads", {
     ...comum, contact_id: contactId, title, position_in_stage: 1000, value_cents: 15990,
