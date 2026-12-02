@@ -3,7 +3,14 @@ import Link from "next/link";
 import { useT } from "@/hooks/i18n/useT";
 import { usePathname } from "next/navigation";
 import { useEffect, useState, useTransition } from "react";
-import { ArrowRight, BookOpen, CaretDoubleLeft, CaretDoubleRight, CaretDown, Gear } from "@/lib/ui/icons";
+import {
+  ArrowRight,
+  BookOpen,
+  CaretDoubleLeft,
+  CaretDoubleRight,
+  CaretDown,
+  Gear,
+} from "@/lib/ui/icons";
 import { cn } from "@/lib/utils";
 import { toggleSidebar } from "@/app/actions/shell/toggleSidebar";
 import { useAuth } from "@/hooks/auth/AuthProvider";
@@ -36,9 +43,12 @@ const ITEM_INATIVO = "text-muted-foreground hover:bg-accent/50 hover:text-foregr
 /**
  * O anel de foco só existe em `focus-visible` (teclado). Fora dele o contorno é
  * transparente, então o clique do mouse não deixa nada em volta do item.
+ *
+ * `outline-hidden` grava `--tw-outline-style: none` e o `outline-2` lê essa variável:
+ * sem `outline-solid` no foco o anel herda `none` e some no teclado (medido no Playwright).
  */
 const FOCO_DO_ITEM =
-  "outline-hidden focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent-500";
+  "outline-hidden focus-visible:outline-solid focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent-500";
 
 interface SidebarContentProps {
   collapsed: boolean;
@@ -247,10 +257,7 @@ export function SidebarContent({
           )
         ) : (
           <span
-            className={cn(
-              "min-w-0 truncate font-semibold tracking-tight",
-              collapsed && "sr-only",
-            )}
+            className={cn("min-w-0 truncate font-semibold tracking-tight", collapsed && "sr-only")}
             title={nome}
           >
             {nome}
@@ -259,7 +266,12 @@ export function SidebarContent({
         {collapsed && !marcaDoProduto && brand.simboloUrl ? (
           // O símbolo da marca (o ícone subido em /admin/marca) no lugar da inicial.
           // eslint-disable-next-line @next/next/no-img-element
-          <img src={brand.simboloUrl} alt="" aria-hidden className="h-8 w-8 rounded-md object-contain" />
+          <img
+            src={brand.simboloUrl}
+            alt=""
+            aria-hidden
+            className="h-8 w-8 rounded-md object-contain"
+          />
         ) : null}
         {collapsed && !marcaDoProduto && !brand.simboloUrl && (
           <span aria-hidden className="text-lg font-bold text-primary">
@@ -365,7 +377,7 @@ export function SidebarContent({
             // aceita seletor de classe, dá cor ao menu inteiro ou a uma seção dele
             // (#4463). Renomear quebra a folha de quem já instalou; documentado em
             // docs/white-label.md.
-            <div key={group.id} className={cn("space-y-1 nav-grupo", classeDoGrupo(group.id))}>
+            <div key={group.id} className={cn("nav-grupo space-y-1", classeDoGrupo(group.id))}>
               {/* Colapsado, o sidebar tem 64px: seis rótulos ali seriam ilegíveis.
                   Vira um filete separador, que preserva o agrupamento sem texto. */}
               {collapsed ? (
@@ -471,7 +483,7 @@ export function SidebarContent({
           );
         })}
       </nav>
-      <div className={cn("border-t px-2 py-1 nav-grupo", classeDoGrupo(GRUPO_NO_RODAPE))}>
+      <div className={cn("nav-grupo border-t px-2 py-1", classeDoGrupo(GRUPO_NO_RODAPE))}>
         {rodape && (
           <Link
             href={rodape.href}
