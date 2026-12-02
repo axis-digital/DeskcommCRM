@@ -74,8 +74,15 @@ async function abrirClassificacao(page: Page, f: FixtureAtendimentos): Promise<v
   await page.getByRole("button", { name: "Classificar como não comercial", exact: true }).click();
 }
 
+/** Amanhã, 10h, no formato do datetime-local (o formulário exige retorno fora das etapas finais). */
+function retornoDeAmanha(): string {
+  const d = new Date(Date.now() + 24 * 60 * 60 * 1000);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}T10:00`;
+}
+
 async function salvarEtapa(page: Page, f: FixtureAtendimentos, estado: string, passo: string): Promise<void> {
   await page.getByRole("combobox", { name: "Etapa do atendimento", exact: true }).selectOption(estado);
+  if (estado !== "resolvida") await page.getByLabel("Quando retornar", { exact: true }).fill(retornoDeAmanha());
   await page.getByRole("textbox", { name: "Próximo passo", exact: true }).fill(passo);
   const resposta = page.waitForResponse((r) =>
     r.url().endsWith(`/api/v1/crm/atendimentos/${f.leadId}`) && r.request().method() === "PATCH",
@@ -149,9 +156,6 @@ test.describe("CRM → Atendimentos não comerciais", () => {
     await foto(page, "01-atendimento-novo");
 
     await salvarEtapa(page, f, "em_atendimento", "Verificar o acesso do cliente");
-    const retorno = new Date(Date.now() + 24 * 60 * 60 * 1000);
-    const local = `${retorno.getFullYear()}-${String(retorno.getMonth() + 1).padStart(2, "0")}-${String(retorno.getDate()).padStart(2, "0")}T10:00`;
-    await page.getByLabel("Quando retornar", { exact: true }).fill(local);
     await salvarEtapa(page, f, "aguardando_cliente", "Aguardar confirmação de acesso");
     await salvarEtapa(page, f, "resolvida", "Acesso confirmado pelo cliente");
     expect((await demandaDoAtendimento(f)).fechada_em).not.toBeNull();
