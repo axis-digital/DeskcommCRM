@@ -302,3 +302,12 @@ describe("GET /api/v1/metrics/lost", () => {
     expect(consultas).toHaveLength(0);
   });
 });
+
+it("não inventa perda comercial a partir de atendimento classificado", async () => {
+  permitido();
+  const dados = dado();
+  dados.crm_leads = [perda(1), { ...perda(2), nao_comercial_em: "2026-09-10T12:00:00Z" }];
+  const { client } = fakeSupabase(dados);
+  vi.mocked(createAdminClient).mockReturnValue(client as never);
+  expect((await corpo(await chamar())).total).toBe(1);
+});
