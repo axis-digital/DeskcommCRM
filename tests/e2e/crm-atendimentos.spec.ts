@@ -19,7 +19,7 @@ let fixture: FixtureAtendimentos | undefined;
 
 async function loginManager(page: Page, f: FixtureAtendimentos): Promise<void> {
   await page.goto("/login");
-  await page.getByLabel("E-mail", { exact: true }).fill(f.managerEmail);
+  await page.getByLabel("Email", { exact: true }).fill(f.managerEmail);
   await page.locator("#password").fill(f.password);
   await page.getByRole("button", { name: "Entrar", exact: true }).click();
   await page.waitForURL(/\/app(?:\/|$)/, { timeout: 60_000 });
