@@ -514,7 +514,7 @@ async function emitirAtividadeDeRetomada(
 ): Promise<void> {
   const { data: leadsData } = await deps.supabase
     .from("crm_leads")
-    .select("id, organization_id, pipeline_id, status, last_activity_at, created_at")
+    .select("id, organization_id, pipeline_id, status, nao_comercial_em, last_activity_at, created_at")
     .eq("organization_id", deps.organizationId)
     .eq("contact_id", contactId);
   const { data: defaultPipeline } = await deps.supabase

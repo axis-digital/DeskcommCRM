@@ -153,7 +153,7 @@ export function createHistoryAnalysisHandler(deps: InboundTurnDeps) {
       }
 
       const { rows: leads } = await client.query<LeadCandidate>(
-        `select id, organization_id, pipeline_id, status, last_activity_at, created_at
+        `select id, organization_id, pipeline_id, status, nao_comercial_em, last_activity_at, created_at
            from crm_leads
           where organization_id = $1 and contact_id = $2`,
         [job.organization_id, job.contact_id],

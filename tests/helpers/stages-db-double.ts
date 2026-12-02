@@ -430,6 +430,7 @@ export function makeDb(opts: DbOpts = {}): Registro {
 
   function builder(table: string) {
     const filtros: Array<[string, unknown]> = [];
+    const nulos: string[] = [];
     /**
      * `.gte(col, valor)` / `.lte(col, valor)` — recorte por DATA, o que a taxa
      * histórica por etapa (#1753) usa para dizer de QUAL período é o número.
@@ -469,10 +470,11 @@ export function makeDb(opts: DbOpts = {}): Registro {
 
     // `a->b->>c` é caminho jsonb do PostgREST: desce o objeto como o banco desceria.
     const valorDaColuna = (r: Linha, c: string): unknown =>
-      c.split(/->>?/).reduce<unknown>((v, k) => (v && typeof v === "object" ? (v as Linha)[k] : undefined), r);
+      c.split(/->>?|\./).reduce<unknown>((v, k) => (v && typeof v === "object" ? (v as Linha)[k] : undefined), r);
     const casam = () =>
       (tables[table] ?? [])
         .filter((r) => filtros.every(([c, v]) => valorDaColuna(r, c) === v))
+        .filter((r) => nulos.every((c) => valorDaColuna(r, c) == null))
         .filter((r) => pertinencias.every(([c, vs]) => vs.includes(r[c])))
         // `neq` em SQL exclui NULL (`NULL <> v` nao e verdadeiro) — o duble
         // segue o banco, nao o JavaScript.
@@ -655,7 +657,8 @@ export function makeDb(opts: DbOpts = {}): Registro {
       },
       /** `.is(col, null)` — o único uso real no repo é "convite não revogado". */
       is: (c: string, v: unknown) => {
-        filtros.push([c, v]);
+        if (v === null) nulos.push(c);
+        else filtros.push([c, v]);
         return b;
       },
       /** `.in(col, [...])` vira um filtro de pertinência, não de igualdade. */

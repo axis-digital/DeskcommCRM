@@ -1,3 +1,4 @@
+import type { TipoAtendimento } from "@/lib/atendimentos/contratos";
 import type { AnexosDoCampoNoCard } from "@/lib/kanban/anexos-no-card";
 import type { ScoreBand } from "@/lib/kanban/score-band";
 import type { ResumoDasTarefas } from "@/lib/tarefas/tipos";
@@ -52,6 +53,8 @@ export interface Lead {
   nao_comercial_em?: string | null;
   nao_comercial_motivo?: string | null;
   nao_comercial_por?: string | null;
+  /** Categoria de atendimento; legado sem categoria permanece como Outros na leitura. */
+  nao_comercial_tipo?: TipoAtendimento | null;
   position_in_stage: number;
   /**
    * O VALOR ÚNICO do contrato — setup, implantação, matrícula (fatia 1 da

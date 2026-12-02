@@ -104,7 +104,7 @@ export async function registrarTrocaDeComando(entrada: Entrada): Promise<void> {
     const [{ data: leadsData }, { data: defaultPipeline }] = await Promise.all([
       leitor
         .from("crm_leads")
-        .select("id, organization_id, pipeline_id, status, last_activity_at, created_at")
+        .select("id, organization_id, pipeline_id, status, nao_comercial_em, last_activity_at, created_at")
         .eq("organization_id", organizationId)
         .eq("contact_id", contactId),
       leitor

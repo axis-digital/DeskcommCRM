@@ -72,7 +72,7 @@ Sem migração automática de históricos da Locktec, sem reclassificar clientes
 
 A issue é `axis-digital/DeskcommCRM#84`. O worktree isolado é `/root/worktrees/deskcomm-crm-atendimentos`, branch `feat/crm-atendimentos-nao-comerciais`, iniciado em `origin/main` (`d18cb4a8fe`). Dependências instaladas com `pnpm install --offline --frozen-lockfile` sem modificar lockfile.
 
-Há sincronização de upstream em outra sessão (`merge/upstream-2026-12-01`). A upstream possui 915 commits ausentes do fork no levantamento inicial. A escolha de base está pendente com o dono; nenhum código de produto foi escrito enquanto esta escolha está pendente.
+Há sincronização de upstream em outra sessão (`merge/upstream-2026-12-01`). A upstream possui 915 commits ausentes do fork no levantamento inicial. Em 02/12/2026, o dono aprovou usar a main atual do fork e manter a sincronização separada. A implementação segue nesta base; a candidata de staging preservará o código já instalado no staging mediante integração isolada da feature, sem reaplicar um baseline antigo por inteiro.
 
 ## Evidência preparatória
 

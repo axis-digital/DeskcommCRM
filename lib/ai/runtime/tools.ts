@@ -168,7 +168,7 @@ export async function leadIdDoContatoDoTurno(
   if (!contatoDoTurno || leadId !== contatoDoTurno) return null;
   const { data, error } = await supabase
     .from("crm_leads")
-    .select("id, organization_id, pipeline_id, status, last_activity_at, created_at")
+    .select("id, organization_id, pipeline_id, status, nao_comercial_em, last_activity_at, created_at")
     .eq("organization_id", organizationId)
     .eq("contact_id", contatoDoTurno);
   if (error) return null;
@@ -579,7 +579,7 @@ function wrapMcpTool(
           resolveLeadDoContato: async (contactId) => {
             const { data, error } = await input.supabase
               .from("crm_leads")
-              .select("id, organization_id, pipeline_id, status, last_activity_at, created_at")
+              .select("id, organization_id, pipeline_id, status, nao_comercial_em, last_activity_at, created_at")
               .eq("organization_id", input.ctx.organizationId)
               .eq("contact_id", contactId);
             // `throw` e não desfecho: erro de consulta vira `indisponivel` lá dentro,

@@ -96,6 +96,11 @@ function fakeSupabase(dados: Record<string, Linha[]>, erroEm?: string) {
         filtros.push((l) => !(coluna in l) || l[coluna] === valor);
         return builder;
       };
+      builder.is = (coluna: string, valor: unknown) => {
+        registro.filtros.push([coluna, valor]);
+        filtros.push((l) => valor === null ? l[coluna] === null || l[coluna] === undefined : l[coluna] === valor);
+        return builder;
+      };
       builder.gte = (coluna: string, valor: unknown) => {
         registro.filtros.push([`${coluna} >=`, valor]);
         filtros.push(
@@ -212,6 +217,7 @@ describe("GET /api/v1/metrics/lost", () => {
     expect(paginas.map((c) => c.contou)).toEqual([true, false]);
     expect(paginas[0]?.filtros).toEqual([
       ["organization_id", ORG_ID],
+      ["nao_comercial_em", null],
       ["status", "lost"],
       ["closed_at >=", "2026-09-01T00:00:00.000Z"],
       ["closed_at <", "2026-10-01T00:00:00.000Z"],

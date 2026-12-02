@@ -190,7 +190,7 @@ export async function cardDoFunil(
 ): Promise<string | null> {
   try {
     const { rows } = await pool.query<LeadCandidate>(
-      `select l.id, l.organization_id, l.pipeline_id, l.status,
+      `select l.id, l.organization_id, l.pipeline_id, l.status, l.nao_comercial_em,
               l.last_activity_at, l.created_at
          from crm_leads l
         where l.organization_id = $1 and l.contact_id = $2`,

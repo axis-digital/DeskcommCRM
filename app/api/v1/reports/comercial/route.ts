@@ -1,3 +1,4 @@
+import { FILTRO_COMERCIAL } from "@/lib/leads/consulta-comercial";
 /**
  * GET /api/v1/reports/comercial — os dois rankings de NEGÓCIOS GANHOS que a
  * tela de Faturamento mostra (#4280, PR #4295 de @webtecnica).
@@ -211,6 +212,7 @@ export async function GET(req: NextRequest): Promise<Response> {
       .from("crm_leads")
       .select(SELECT_DE_NEGOCIOS, contar ? { count: "exact" } : undefined)
       .eq("organization_id", org.orgId)
+      .is(...FILTRO_COMERCIAL)
       .eq("status", "won")
       .gte("closed_at", janela.from)
       .lt("closed_at", janela.to)
@@ -245,6 +247,7 @@ export async function GET(req: NextRequest): Promise<Response> {
     .from("crm_leads")
     .select("id", { count: "exact", head: true })
     .eq("organization_id", org.orgId)
+      .is(...FILTRO_COMERCIAL)
     .eq("status", "won")
     .is("closed_at", null);
   if (filtro.pipeline_id) consultaSemData = consultaSemData.eq("pipeline_id", filtro.pipeline_id);

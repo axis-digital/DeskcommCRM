@@ -1,3 +1,4 @@
+import { FILTRO_ATIVIDADE_COMERCIAL, FILTRO_COMERCIAL } from "@/lib/leads/consulta-comercial";
 import { randomUUID } from "node:crypto";
 import { type NextRequest } from "next/server";
 
@@ -199,9 +200,10 @@ export async function GET(req: NextRequest, ctx: RouteCtx): Promise<Response> {
     const inicioDaPagina = linhas.length;
     const { data, error, count } = await supabase
       .from("crm_lead_activities")
-      .select("lead_id, payload, performed_at", pagina === 0 ? { count: "exact" } : undefined)
+      .select("lead_id, payload, performed_at, crm_leads!inner(nao_comercial_em)", pagina === 0 ? { count: "exact" } : undefined)
       .eq("organization_id", authz.organizationId)
       .eq("type", "stage_changed")
+      .is(...FILTRO_ATIVIDADE_COMERCIAL)
       .gte("performed_at", janela.inicio)
       .lte("performed_at", janela.fim)
       .order("performed_at", { ascending: false })
@@ -230,6 +232,7 @@ export async function GET(req: NextRequest, ctx: RouteCtx): Promise<Response> {
         .select("stage_id, stage_changed_at, created_at")
         .eq("organization_id", authz.organizationId)
         .eq("pipeline_id", id)
+        .is(...FILTRO_COMERCIAL)
         .in("stage_id", etapasDeEspera)
         .limit(LIMITE_DE_NEGOCIOS)
     : { data: [], error: null };

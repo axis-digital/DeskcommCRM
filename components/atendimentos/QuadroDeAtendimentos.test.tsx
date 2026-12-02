@@ -73,10 +73,10 @@ describe("CRM → Atendimentos", () => {
   it("agrupa pelas etapas de atendimento e não confunde encerramento com resolução", async () => {
     montar();
     const novo = await screen.findByTestId("atendimento-card-novo");
-    expect(within(screen.getByRole("region", { name: "Novo", exact: true })).getByTestId("atendimento-card-novo")).toBe(novo);
-    expect(within(screen.getByRole("region", { name: "Em atendimento", exact: true })).getByTestId("atendimento-card-andamento")).toBeVisible();
-    expect(within(screen.getByRole("region", { name: "Aguardando retorno", exact: true })).getByTestId("atendimento-card-aguardando")).toBeVisible();
-    const finais = screen.getByRole("region", { name: "Resolvido", exact: true });
+    expect(within(screen.getByRole("region", { name: "Novo" })).getByTestId("atendimento-card-novo")).toBe(novo);
+    expect(within(screen.getByRole("region", { name: "Em atendimento" })).getByTestId("atendimento-card-andamento")).toBeVisible();
+    expect(within(screen.getByRole("region", { name: "Aguardando retorno" })).getByTestId("atendimento-card-aguardando")).toBeVisible();
+    const finais = screen.getByRole("region", { name: "Resolvido" });
     expect(within(finais).getByTestId("atendimento-card-resolvido")).toBeVisible();
     expect(within(finais).getByTestId("atendimento-card-encerrado")).toHaveTextContent("Encerrado");
     expect(apiClient.get).toHaveBeenCalledWith("/api/v1/crm/atendimentos");

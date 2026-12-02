@@ -4,7 +4,7 @@ import { applyFilters, filtersFromParams, filtersToParams, type LeadFilters } fr
 import { filtrosDaLista, lerFiltrosDaLista, paramsDosFiltrosDaLista } from "./filtros-da-lista";
 import type { Lead } from "@/lib/types/leads";
 
-const comercial = { id: "venda", title: "Venda", status: "open", tags: [], nao_comercial_em: null } as Lead;
+const comercial = { id: "venda", title: "Venda", status: "open", tags: [], nao_comercial_em: null } as unknown as Lead;
 const suporte = { ...comercial, id: "suporte", nao_comercial_em: "2026-12-01T10:00:00Z" };
 
 describe("não comerciais nas visões de vendas", () => {
