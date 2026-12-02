@@ -76,7 +76,7 @@ async function abrirClassificacao(page: Page, f: FixtureAtendimentos): Promise<v
 
 async function salvarEtapa(page: Page, f: FixtureAtendimentos, estado: string, passo: string): Promise<void> {
   await page.getByRole("combobox", { name: "Etapa do atendimento", exact: true }).selectOption(estado);
-  await page.getByLabel("Próximo passo", { exact: true }).fill(passo);
+  await page.getByRole("textbox", { name: "Próximo passo", exact: true }).fill(passo);
   const resposta = page.waitForResponse((r) =>
     r.url().endsWith(`/api/v1/crm/atendimentos/${f.leadId}`) && r.request().method() === "PATCH",
   );
