@@ -121,13 +121,13 @@ test.describe("CRM → Atendimentos não comerciais", () => {
 
     // As três visões compartilham a exclusão, mas a Lista pagina no servidor.
     await page.goto(`/app/pipelines/${f.pipelineId}?visao=quadro`);
-    await expect(page.getByRole("button", { name: `Negócio: ${f.comercialTitle}`, exact: true })).toBeVisible();
-    await expect(page.getByRole("button", { name: `Negócio: ${f.title}`, exact: true })).toHaveCount(0);
+    await expect(page.getByRole("group", { name: `Negócio: ${f.comercialTitle}`, exact: true })).toBeVisible();
+    await expect(page.getByRole("group", { name: `Negócio: ${f.title}`, exact: true })).toHaveCount(0);
     await page.getByRole("checkbox", { name: "Mostrar não comerciais", exact: true }).check();
     await expect(page).toHaveURL(/nao_comerciais=1/);
-    await expect(page.getByRole("button", { name: `Negócio: ${f.title}`, exact: true })).toBeVisible();
+    await expect(page.getByRole("group", { name: `Negócio: ${f.title}`, exact: true })).toBeVisible();
     await page.getByRole("checkbox", { name: "Mostrar não comerciais", exact: true }).uncheck();
-    await expect(page.getByRole("button", { name: `Negócio: ${f.title}`, exact: true })).toHaveCount(0);
+    await expect(page.getByRole("group", { name: `Negócio: ${f.title}`, exact: true })).toHaveCount(0);
 
     await page.getByTestId("visao-lista").click();
     await expect(page.getByTestId(`lista-negocio-${f.comercialId}`)).toBeVisible();
@@ -182,8 +182,8 @@ test.describe("CRM → Atendimentos não comerciais", () => {
     expect(await estadoDoLead(f)).toEqual(antes);
     expect((await demandaDoAtendimento(f)).fechada_em).not.toBeNull();
     await page.goto(`/app/pipelines/${f.pipelineId}?visao=quadro`);
-    await expect(page.getByRole("button", { name: `Negócio: ${f.title}`, exact: true })).toBeVisible();
-    await expect(page.getByRole("button", { name: `Negócio: ${f.comercialTitle}`, exact: true })).toBeVisible();
+    await expect(page.getByRole("group", { name: `Negócio: ${f.title}`, exact: true })).toBeVisible();
+    await expect(page.getByRole("group", { name: `Negócio: ${f.comercialTitle}`, exact: true })).toBeVisible();
   });
 
   test("a classificação no celular oferece os quatro motivos aprovados e mantém indicação como captação", async ({ page }) => {
