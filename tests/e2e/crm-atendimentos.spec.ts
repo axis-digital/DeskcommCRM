@@ -67,11 +67,15 @@ async function demandaDoAtendimento(f: FixtureAtendimentos) {
 
 async function abrirClassificacao(page: Page, f: FixtureAtendimentos): Promise<void> {
   await page.goto(`/app/pipelines/${f.pipelineId}?lead=${f.leadId}`);
+  await expect(page.getByRole("dialog")).toBeVisible({ timeout: 60_000 });
+  // No celular o dossiê abre na aba "Conversa"; a classificação mora na aba "Negócio".
+  const abaNegocio = page.getByRole("tablist", { name: "Seções do negócio" }).getByRole("tab", { name: "Negócio", exact: true });
+  if (await abaNegocio.isVisible()) await abaNegocio.click();
   await page.getByRole("button", { name: "Classificar como não comercial", exact: true }).click();
 }
 
 async function salvarEtapa(page: Page, f: FixtureAtendimentos, estado: string, passo: string): Promise<void> {
-  await page.getByLabel("Etapa do atendimento", { exact: true }).selectOption(estado);
+  await page.getByRole("combobox", { name: "Etapa do atendimento", exact: true }).selectOption(estado);
   await page.getByLabel("Próximo passo", { exact: true }).fill(passo);
   const resposta = page.waitForResponse((r) =>
     r.url().endsWith(`/api/v1/crm/atendimentos/${f.leadId}`) && r.request().method() === "PATCH",
@@ -99,7 +103,7 @@ test.describe("CRM → Atendimentos não comerciais", () => {
     await loginManager(page, f);
     await page.setViewportSize({ width: 1440, height: 900 });
     await abrirClassificacao(page, f);
-    await page.getByLabel("Motivo da classificação", { exact: true }).selectOption("suporte");
+    await page.getByRole("combobox", { name: "Motivo da classificação", exact: true }).selectOption("suporte");
     await page.getByLabel("Detalhamento (opcional)", { exact: true }).fill("Ajuda com acesso ao aplicativo existente");
     const classificacao = page.waitForResponse((r) =>
       r.url().endsWith(`/api/v1/leads/${f.leadId}/classificacao-comercial`) && r.request().method() === "POST",
@@ -140,7 +144,7 @@ test.describe("CRM → Atendimentos não comerciais", () => {
     await expect(card).toBeVisible();
     await expect(page.getByTestId(`atendimento-card-${f.comercialId}`)).toHaveCount(0);
     await card.click();
-    await expect(page.getByLabel("Etapa do atendimento", { exact: true })).toHaveValue("aberta");
+    await expect(page.getByRole("combobox", { name: "Etapa do atendimento", exact: true })).toHaveValue("aberta");
     await expect(page.getByText(f.history, { exact: true })).toBeVisible();
     await foto(page, "01-atendimento-novo");
 
@@ -164,7 +168,7 @@ test.describe("CRM → Atendimentos não comerciais", () => {
     // Links estáveis de tarefas/avisos abrem o atendimento, não um card oculto.
     await page.goto(`/app/leads/${f.leadId}`);
     await expect(page).toHaveURL(new RegExp(`/app/crm/atendimentos\\?lead=${f.leadId}`));
-    await expect(page.getByLabel("Etapa do atendimento", { exact: true })).toHaveValue("em_atendimento");
+    await expect(page.getByRole("combobox", { name: "Etapa do atendimento", exact: true })).toHaveValue("em_atendimento");
 
     await page.getByRole("button", { name: "Restaurar como comercial", exact: true }).click();
     const restauracao = page.waitForResponse((r) =>
@@ -187,7 +191,7 @@ test.describe("CRM → Atendimentos não comerciais", () => {
     await loginManager(page, f);
     await page.setViewportSize({ width: 390, height: 844 });
     await abrirClassificacao(page, f);
-    const motivos = page.getByLabel("Motivo da classificação", { exact: true });
+    const motivos = page.getByRole("combobox", { name: "Motivo da classificação", exact: true });
     for (const nome of ["Informação geral", "Suporte", "Financeiro", "Outros"]) {
       await expect(motivos.getByRole("option", { name: nome, exact: true })).toHaveCount(1);
     }
