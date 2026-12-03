@@ -3,7 +3,14 @@ import Link from "next/link";
 import { useT } from "@/hooks/i18n/useT";
 import { usePathname } from "next/navigation";
 import { useEffect, useState, useTransition } from "react";
-import { ArrowRight, BookOpen, CaretDoubleLeft, CaretDoubleRight, CaretDown, Gear } from "@/lib/ui/icons";
+import {
+  ArrowRight,
+  BookOpen,
+  CaretDoubleLeft,
+  CaretDoubleRight,
+  CaretDown,
+  Gear,
+} from "@/lib/ui/icons";
 import { cn } from "@/lib/utils";
 import { toggleSidebar } from "@/app/actions/shell/toggleSidebar";
 import { useAuth } from "@/hooks/auth/AuthProvider";
@@ -25,6 +32,23 @@ import {
 import { usePrefetchPorIntencao } from "@/hooks/navigation/prefetchPorIntencao";
 
 const CHAVE_GRUPOS_FECHADOS = "sidebar-grupos-fechados";
+
+/**
+ * O item da tela aberta tem UM sinal: fundo neutro + barra de 2 px na cor de
+ * destaque à esquerda. Antes era o fundo sólido da marca, que somado ao anel de
+ * foco parecia dois sinais (borda + fundo) — e o anel parecia preso após o clique.
+ */
+const ITEM_ATIVO = "bg-muted text-foreground shadow-[inset_2px_0_0_var(--color-accent)]";
+const ITEM_INATIVO = "text-muted-foreground hover:bg-accent/50 hover:text-foreground";
+/**
+ * O anel de foco só existe em `focus-visible` (teclado). Fora dele o contorno é
+ * transparente, então o clique do mouse não deixa nada em volta do item.
+ *
+ * `outline-hidden` grava `--tw-outline-style: none` e o `outline-2` lê essa variável:
+ * sem `outline-solid` no foco o anel herda `none` e some no teclado (medido no Playwright).
+ */
+const FOCO_DO_ITEM =
+  "outline-hidden focus-visible:outline-solid focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent-500";
 
 interface SidebarContentProps {
   collapsed: boolean;
@@ -233,10 +257,7 @@ export function SidebarContent({
           )
         ) : (
           <span
-            className={cn(
-              "min-w-0 truncate font-semibold tracking-tight",
-              collapsed && "sr-only",
-            )}
+            className={cn("min-w-0 truncate font-semibold tracking-tight", collapsed && "sr-only")}
             title={nome}
           >
             {nome}
@@ -245,7 +266,12 @@ export function SidebarContent({
         {collapsed && !marcaDoProduto && brand.simboloUrl ? (
           // O símbolo da marca (o ícone subido em /admin/marca) no lugar da inicial.
           // eslint-disable-next-line @next/next/no-img-element
-          <img src={brand.simboloUrl} alt="" aria-hidden className="h-8 w-8 rounded-md object-contain" />
+          <img
+            src={brand.simboloUrl}
+            alt=""
+            aria-hidden
+            className="h-8 w-8 rounded-md object-contain"
+          />
         ) : null}
         {collapsed && !marcaDoProduto && !brand.simboloUrl && (
           <span aria-hidden className="text-lg font-bold text-primary">
@@ -351,7 +377,7 @@ export function SidebarContent({
             // aceita seletor de classe, dá cor ao menu inteiro ou a uma seção dele
             // (#4463). Renomear quebra a folha de quem já instalou; documentado em
             // docs/white-label.md.
-            <div key={group.id} className={cn("space-y-1 nav-grupo", classeDoGrupo(group.id))}>
+            <div key={group.id} className={cn("nav-grupo space-y-1", classeDoGrupo(group.id))}>
               {/* Colapsado, o sidebar tem 64px: seis rótulos ali seriam ilegíveis.
                   Vira um filete separador, que preserva o agrupamento sem texto. */}
               {collapsed ? (
@@ -404,9 +430,8 @@ export function SidebarContent({
                             // atributo e sem `:not()` (#4463).
                             isActive && CLASSE_DO_ITEM_ATIVO,
                             "relative flex items-center gap-3 rounded-md px-3 py-1 text-sm transition-colors",
-                            isActive
-                              ? "bg-accent text-accent-foreground"
-                              : "text-muted-foreground hover:bg-accent/50 hover:text-foreground",
+                            FOCO_DO_ITEM,
+                            isActive ? ITEM_ATIVO : ITEM_INATIVO,
                             collapsed && "justify-center px-2",
                           )}
                         >
@@ -442,9 +467,8 @@ export function SidebarContent({
                           classeDoItem(group.hub.href),
                           pathname === group.hub.href && CLASSE_DO_ITEM_ATIVO,
                           "flex items-center gap-3 rounded-md px-3 py-1 text-sm transition-colors",
-                          pathname === group.hub.href
-                            ? "bg-accent text-accent-foreground"
-                            : "text-muted-foreground hover:bg-accent/50 hover:text-foreground",
+                          FOCO_DO_ITEM,
+                          pathname === group.hub.href ? ITEM_ATIVO : ITEM_INATIVO,
                           collapsed && "justify-center px-2",
                         )}
                       >
@@ -459,7 +483,7 @@ export function SidebarContent({
           );
         })}
       </nav>
-      <div className={cn("border-t px-2 py-1 nav-grupo", classeDoGrupo(GRUPO_NO_RODAPE))}>
+      <div className={cn("nav-grupo border-t px-2 py-1", classeDoGrupo(GRUPO_NO_RODAPE))}>
         {rodape && (
           <Link
             href={rodape.href}
@@ -471,9 +495,8 @@ export function SidebarContent({
               "mb-0.5 flex items-center gap-3 rounded-md px-3 py-1 text-sm transition-colors",
               classeDoItem(rodape.href),
               pathname.startsWith(rodape.href) && CLASSE_DO_ITEM_ATIVO,
-              pathname.startsWith(rodape.href)
-                ? "bg-accent text-accent-foreground"
-                : "text-muted-foreground hover:bg-accent/50 hover:text-foreground",
+              FOCO_DO_ITEM,
+              pathname.startsWith(rodape.href) ? ITEM_ATIVO : ITEM_INATIVO,
               collapsed && "justify-center px-2",
             )}
           >
@@ -496,9 +519,8 @@ export function SidebarContent({
               "mb-0.5 flex items-center gap-3 rounded-md px-3 py-1 text-sm transition-colors",
               classeDoItem(ajuda.href),
               pathname.startsWith(ajuda.href) && CLASSE_DO_ITEM_ATIVO,
-              pathname.startsWith(ajuda.href)
-                ? "bg-accent text-accent-foreground"
-                : "text-muted-foreground hover:bg-accent/50 hover:text-foreground",
+              FOCO_DO_ITEM,
+              pathname.startsWith(ajuda.href) ? ITEM_ATIVO : ITEM_INATIVO,
               collapsed && "justify-center px-2",
             )}
           >
