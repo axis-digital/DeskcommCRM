@@ -27,6 +27,7 @@ import { AGENT_OWNER_PREFIX, type LeadFilters, marcadoresDoFiltro } from "@/lib/
  */
 
 export interface FiltrosDaLista {
+  mostrarNaoComerciais?: boolean;
   /** uuid de pessoa | `agent:<uuid>` | `unassigned`. Ausente = de todos. */
   owner?: string;
   /** Ausente = todos (menos arquivado, que a rota nunca lista). */
@@ -36,6 +37,7 @@ export interface FiltrosDaLista {
 /** O recorte da barra que a Lista sabe aplicar. "Todos" vira ausência, não valor. */
 export function filtrosDaLista(f: LeadFilters): FiltrosDaLista {
   const out: FiltrosDaLista = {};
+  if (f.mostrarNaoComerciais) out.mostrarNaoComerciais = true;
   if (f.owner && f.owner !== "any") out.owner = f.owner;
   if (f.status && f.status !== "all") out.status = f.status;
   return out;
@@ -51,6 +53,7 @@ export function paramsDosFiltrosDaLista(f: FiltrosDaLista): string {
   const p = new URLSearchParams();
   if (f.owner) p.set("owner", f.owner);
   if (f.status) p.set("status", f.status);
+  if (f.mostrarNaoComerciais) p.set("nao_comerciais", "1");
   return p.toString();
 }
 
@@ -99,7 +102,7 @@ const uuid = z.string().uuid();
  */
 export function lerFiltrosDaLista(
   sp: URLSearchParams,
-): { ok: true; filtros: FiltrosDaLista } | { ok: false; campo: "owner" | "status" } {
+): { ok: true; filtros: FiltrosDaLista } | { ok: false; campo: "owner" | "status" | "nao_comerciais" } {
   const filtros: FiltrosDaLista = {};
 
   const owner = sp.get("owner")?.trim();
@@ -121,6 +124,12 @@ export function lerFiltrosDaLista(
     }
     filtros.status = status;
   }
+
+  const mostrar = sp.get("nao_comerciais");
+  if (mostrar !== null && mostrar !== "0" && mostrar !== "1") {
+    return { ok: false, campo: "nao_comerciais" };
+  }
+  if (mostrar === "1") filtros.mostrarNaoComerciais = true;
 
   return { ok: true, filtros };
 }

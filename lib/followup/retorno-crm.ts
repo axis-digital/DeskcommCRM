@@ -235,7 +235,7 @@ export async function resolveAlvoDoRetorno(
 
   const { data: candidatos } = await admin
     .from("crm_leads")
-    .select("id, organization_id, pipeline_id, status, last_activity_at, created_at")
+    .select("id, organization_id, pipeline_id, status, nao_comercial_em, last_activity_at, created_at")
     .eq("organization_id", orgId)
     .eq("contact_id", ref.contactId);
 

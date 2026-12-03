@@ -49,6 +49,11 @@ function fakeSupabase(dados: Record<string, Linha[]>) {
         filtros.push((l) => l[coluna] === valor);
         return builder;
       };
+      builder.is = (coluna: string, valor: unknown) => {
+        registro.filtros.push([coluna, valor]);
+        filtros.push((l) => valor === null ? l[coluna] === null || l[coluna] === undefined : l[coluna] === valor);
+        return builder;
+      };
       builder.gte = (coluna: string, valor: unknown) => {
         registro.filtros.push([`${coluna} >=`, valor]);
         filtros.push((l) => typeof l[coluna] === "string" && String(l[coluna]) >= String(valor));
@@ -296,4 +301,14 @@ describe("GET /api/v1/metrics/serie", () => {
     expect(res.status).toBe(422);
     expect(consultas).toHaveLength(0);
   });
+});
+
+it("exclui atendimento não comercial da série mesmo se há desfecho antigo ganho", async () => {
+  permitido();
+  const { client } = fakeSupabase({ organizations: [{ id: ORG_ID, timezone: "UTC" }], crm_leads: [
+    ganho("venda", "2026-10-10T12:00:00.000Z"),
+    { ...ganho("suporte", "2026-10-10T12:00:00.000Z"), nao_comercial_em: "2026-10-11T12:00:00Z" },
+  ] });
+  vi.mocked(createClient).mockResolvedValue(client as never);
+  expect(((await (await chamar(JANELA)).json()) as { data: Corpo }).data.total).toBe(1);
 });

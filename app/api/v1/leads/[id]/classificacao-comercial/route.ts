@@ -33,6 +33,7 @@ import {
   classificaNegocioComoNaoComercial,
   reverteClassificacaoNaoComercial,
 } from "@/lib/leads/classificacao-comercial";
+import { TIPOS_ATENDIMENTO } from "@/lib/atendimentos/contratos";
 import { MAX_MOTIVO_NAO_COMERCIAL } from "@/lib/leads/elegibilidade-comercial";
 import { createClient } from "@/lib/supabase/server";
 
@@ -48,6 +49,7 @@ interface RouteCtx {
  */
 const Body = z.object({
   motivo: z.string().max(MAX_MOTIVO_NAO_COMERCIAL * 5),
+  tipo: z.enum(TIPOS_ATENDIMENTO).optional(),
 });
 
 export async function POST(req: NextRequest, ctx: RouteCtx): Promise<Response> {
@@ -55,7 +57,9 @@ export async function POST(req: NextRequest, ctx: RouteCtx): Promise<Response> {
   if (supportDenied) return supportDenied;
 
   const requestId = randomUUID();
-  const { id: leadId } = await ctx.params;
+  const path = z.object({ id: z.uuid() }).safeParse(await ctx.params);
+  if (!path.success) return fail("validation_failed", "Identificador inválido.", 422, { requestId });
+  const leadId = path.data.id;
 
   const authz = await requireRole("agent", { requestId, resource: "crm_leads" });
   if (!authz.ok) return authz.response;
@@ -74,6 +78,7 @@ export async function POST(req: NextRequest, ctx: RouteCtx): Promise<Response> {
     organizationId: authz.org.orgId,
     leadId,
     motivo: parsed.data.motivo,
+    tipo: parsed.data.tipo,
     actorUserId: authz.user.id,
     requestId,
   });
@@ -98,7 +103,9 @@ export async function DELETE(_req: NextRequest, ctx: RouteCtx): Promise<Response
   if (supportDenied) return supportDenied;
 
   const requestId = randomUUID();
-  const { id: leadId } = await ctx.params;
+  const path = z.object({ id: z.uuid() }).safeParse(await ctx.params);
+  if (!path.success) return fail("validation_failed", "Identificador inválido.", 422, { requestId });
+  const leadId = path.data.id;
 
   // Reverter também é decisão sobre o negócio: o mesmo piso do classificar.
   const authz = await requireRole("agent", { requestId, resource: "crm_leads" });

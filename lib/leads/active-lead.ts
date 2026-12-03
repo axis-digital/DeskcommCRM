@@ -1,7 +1,10 @@
+import { ehNaoComercial } from "@/lib/leads/elegibilidade-comercial";
 import type { LeadStatus } from "@/lib/types/leads";
 
 /** O mínimo para decidir qual negócio da pessoa está em jogo agora. */
 export interface LeadCandidate {
+  /** Atendimento não participa do roteamento de operações comerciais. */
+  nao_comercial_em?: string | null;
   id: string;
   /**
    * Obrigatório para a função poder RECUSAR uma lista misturada — ver
@@ -60,7 +63,7 @@ export function resolveActiveLeadForContact(
   opts: { defaultPipelineId?: string | null } = {},
 ): ActiveLeadResolution {
   assertMesmaOrg(candidates);
-  const todosAbertos = semRepetir(candidates.filter((c) => c.status === "open"));
+  const todosAbertos = semRepetir(candidates.filter((c) => c.status === "open" && !ehNaoComercial(c)));
   const comoPrincipal = todosAbertos.filter((c) => c.via !== "relacionado");
   const abertos = comoPrincipal.length > 0 ? comoPrincipal : todosAbertos;
 

@@ -1,3 +1,4 @@
+import { ehNaoComercial } from "@/lib/leads/elegibilidade-comercial";
 import type { SupabaseClient } from "@supabase/supabase-js";
 
 import type { HandlerCtx } from "@/lib/api/handlers/types";
@@ -127,7 +128,7 @@ export async function aplicaDestinoDaIntencao(
 ): Promise<ResultadoDoDestino> {
   const { data, error } = await deps.admin
     .from("crm_leads")
-    .select(`${COLUNAS_DA_ORIGEM}, last_activity_at`)
+    .select(`${COLUNAS_DA_ORIGEM}, nao_comercial_em, last_activity_at`)
     .eq("organization_id", deps.organizationId)
     .eq("contact_id", deps.contactId)
     .eq("status", "open");
@@ -135,7 +136,7 @@ export async function aplicaDestinoDaIntencao(
 
   const abertos = ((data ?? []) as unknown as OrigemDaTransferencia[]).map(
     (linha) => linha as OrigemDaTransferencia & LeadCandidate,
-  );
+  ).filter((linha) => !ehNaoComercial(linha));
   const funisDeProduto = deps.funisDeProduto ?? [];
   if (abertos.length === 0) {
     // Sem card aberto: o cliente que JÁ FECHOU um produto e agora fala de outro
@@ -250,7 +251,7 @@ async function negocioGanhoEmOutroProduto(
   if (funisDeProduto.length === 0) return null;
   const { data, error } = await deps.admin
     .from("crm_leads")
-    .select(`${COLUNAS_DA_ORIGEM}, last_activity_at`)
+    .select(`${COLUNAS_DA_ORIGEM}, nao_comercial_em, last_activity_at`)
     .eq("organization_id", deps.organizationId)
     .eq("contact_id", deps.contactId)
     .in("pipeline_id", funisDeProduto);
@@ -258,7 +259,7 @@ async function negocioGanhoEmOutroProduto(
 
   const linhas = ((data ?? []) as unknown as OrigemDaTransferencia[]).map(
     (linha) => linha as OrigemDaTransferencia & LeadCandidate,
-  );
+  ).filter((linha) => !ehNaoComercial(linha));
   if (linhas.some((linha) => linha.pipeline_id === deps.destinoPipelineId)) return null;
   const ganhos = linhas.filter((linha) => linha.status === "won");
   return ganhos.length === 0 ? null : maisRecente(ganhos);

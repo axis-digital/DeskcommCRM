@@ -23575,6 +23575,57 @@ export const DICIONARIO: Traducoes = {
   "A configuração da empresa está em um formato inesperado.": {
     es: "La configuración de la empresa está en un formato inesperado.",
   },
+  // Atendimentos não comerciais — quadro, filtros e classificação no funil.
+  "Atendimento atualizado.": { es: "Atención actualizada." },
+  "Não foi possível salvar o atendimento. Tente novamente.": {
+    es: "No fue posible guardar la atención. Inténtalo de nuevo.",
+  },
+  "Abrir contato": { es: "Abrir contacto" },
+  "Abrir ficha original": { es: "Abrir ficha original" },
+  "Vincule um contato na ficha original para acompanhar etapas, prazo e próximo passo. O histórico foi preservado.": {
+    es: "Vincula un contacto en la ficha original para acompañar etapas, plazo y próximo paso. El historial se conservó.",
+  },
+  "Etapa do atendimento": { es: "Etapa de la atención" },
+  "Encerrado": { es: "Cerrado" },
+  "Quando retornar": { es: "Cuándo volver" },
+  "Prazo de resolução": { es: "Plazo de resolución" },
+  "Desfecho registrado": { es: "Resultado registrado" },
+  "Salvar atendimento": { es: "Guardar atención" },
+  "Sem próximo passo": { es: "Sin próximo paso" },
+  "Atendimentos": { es: "Atenciones" },
+  "Informações, suporte e financeiro, acompanhados até a resolução.": {
+    es: "Información, soporte y finanzas, acompañados hasta la resolución.",
+  },
+  "Buscar atendimentos": { es: "Buscar atenciones" },
+  "Buscar por assunto ou próximo passo": { es: "Buscar por asunto o próximo paso" },
+  "Filtrar por motivo": { es: "Filtrar por motivo" },
+  "Todos os motivos": { es: "Todos los motivos" },
+  "Conexão ao vivo indisponível. A fila é conferida a cada 30 segundos.": {
+    es: "Conexión en vivo no disponible. La fila se revisa cada 30 segundos.",
+  },
+  "Carregando atendimentos…": { es: "Cargando atenciones…" },
+  "Não foi possível carregar os atendimentos.": {
+    es: "No fue posible cargar las atenciones.",
+  },
+  "Há mais atendimentos do que os exibidos. Esta fila mostra apenas o recorte carregado.": {
+    es: "Hay más atenciones que las mostradas. Esta fila solo muestra el recorte cargado.",
+  },
+  "Nenhum atendimento não comercial.": { es: "Ninguna atención no comercial." },
+  "Sem contato vinculado": { es: "Sin contacto vinculado" },
+  "Definir próximo passo": { es: "Definir próximo paso" },
+  "Retorno atrasado": { es: "Retorno atrasado" },
+  "Nenhum atendimento nesta etapa.": { es: "Ninguna atención en esta etapa." },
+  "Abrir Atendimentos": { es: "Abrir Atenciones" },
+  "Selecione o motivo": { es: "Selecciona el motivo" },
+  "Detalhamento (opcional)": { es: "Detalle (opcional)" },
+  "Mostrar não comerciais": { es: "Mostrar no comerciales" },
+  "Aguardando retorno": { es: "Esperando retorno" },
+  "Informação geral": { es: "Información general" },
+  "Suporte": { es: "Soporte" },
+  "Outros": { es: "Otros" },
+  "Informações, suporte e financeiro acompanhados até a resolução, fora do funil de vendas.": {
+    es: "Información, soporte y finanzas acompañados hasta la resolución, fuera del embudo de ventas.",
+  },
 };
 
 /**

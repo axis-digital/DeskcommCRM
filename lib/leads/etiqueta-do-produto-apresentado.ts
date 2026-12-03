@@ -1,3 +1,4 @@
+import { ehNaoComercial } from "@/lib/leads/elegibilidade-comercial";
 /**
  * O produto que o assistente APRESENTOU vira etiqueta do negócio.
  *
@@ -94,14 +95,14 @@ export async function etiquetarNegocioComProdutoApresentado(
   if (etiqueta === null) return { etiquetou: false, motivo: "codigo_invalido" };
 
   const { rows } = await pool.query<NegocioDoContato>(
-    `select l.id, l.organization_id, l.pipeline_id, l.status,
+    `select l.id, l.organization_id, l.pipeline_id, l.status, l.nao_comercial_em,
             l.last_activity_at, l.created_at, l.tags
        from crm_leads l
       where l.organization_id = $1 and l.contact_id = $2`,
     [input.organizationId, input.contactId],
   );
 
-  const abertos = rows.filter((r) => r.status === "open");
+  const abertos = rows.filter((r) => r.status === "open" && !ehNaoComercial(r));
   if (abertos.length > 1) return { etiquetou: false, motivo: "mais_de_um_negocio_aberto", etiqueta };
   const alvo = resolveActiveLeadForContact(rows);
   if (!alvo.routed) return { etiquetou: false, motivo: "sem_negocio_aberto", etiqueta };

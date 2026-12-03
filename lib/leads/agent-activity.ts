@@ -1,3 +1,4 @@
+import { ehNaoComercial } from "@/lib/leads/elegibilidade-comercial";
 import type pg from "pg";
 
 import { buildLeadActivityRow, type ActivityEvidence } from "@/lib/leads/activity-emitter";
@@ -79,12 +80,12 @@ export async function emitAgentActivityForContact(
   // `resolveActiveLeadForContact`: o principal sempre vence, e o relacionado
   // só conta quando não há negócio aberto próprio.
   const { rows } = await pool.query<LeadCandidate>(
-    `select l.id, l.organization_id, l.pipeline_id, l.status,
+    `select l.id, l.organization_id, l.pipeline_id, l.status, l.nao_comercial_em,
             l.last_activity_at, l.created_at, 'principal' as via
        from crm_leads l
       where l.organization_id = $1 and l.contact_id = $2
      union all
-     select l.id, l.organization_id, l.pipeline_id, l.status,
+     select l.id, l.organization_id, l.pipeline_id, l.status, l.nao_comercial_em,
             l.last_activity_at, l.created_at, 'relacionado' as via
        from crm_lead_links k
        join crm_leads l on l.id = k.lead_id
@@ -107,6 +108,7 @@ export async function emitAgentActivityForContact(
     ? rows.find(
         (r) =>
           r.id === input.negocioEscolhido &&
+          !ehNaoComercial(r) &&
           r.via !== "relacionado" &&
           // A consulta já filtra; a conferência fica como em `assertMesmaOrg`, que
           // este atalho não chama.

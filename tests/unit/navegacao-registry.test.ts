@@ -192,6 +192,9 @@ describe("hubSections", () => {
       // rotina do dia, não preparação nem fechamento. `sidebar: false` deixa o
       // menu do dia a dia com os 20 itens de sempre; a porta é o hub e o ⌘K.
       "/app/tasks/planos",
+      // Issue #84: a fila de atendimentos não comerciais sai do quadro de
+      // vendas, mas continua sendo uso diário de quem atende.
+      "/app/crm/atendimentos",
       "/app/calls",
       // #3933: a fila de ligações ativas, ao lado do histórico de chamadas. Só com o módulo ligado.
       "/app/cold-call",

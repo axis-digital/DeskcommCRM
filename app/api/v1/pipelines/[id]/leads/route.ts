@@ -162,6 +162,7 @@ export async function GET(req: NextRequest, ctx: RouteCtx): Promise<Response> {
   // Os filtros da barra (fatia 2): na consulta, para o `range` cortar o que JÁ
   // passou no filtro. "Sem responsável" é sem dono NENHUM — negócio com agente
   // tem dono, a mesma regra do quadro.
+  if (!filtros.mostrarNaoComerciais) consulta = consulta.is("nao_comercial_em", null);
   if (filtros.status) consulta = consulta.eq("status", filtros.status);
   if (filtros.owner) {
     const dono = donoDoFiltro(filtros.owner);

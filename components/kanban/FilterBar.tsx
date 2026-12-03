@@ -398,10 +398,23 @@ export function FilterBar({ filters, onChange, leads, settings }: FilterBarProps
         {t("Apenas atrasados")}
       </label>
 
+      <label className={cn(
+        "flex cursor-pointer select-none items-center gap-2 rounded-md border border-border px-3 py-1.5 text-sm",
+        filters.mostrarNaoComerciais && "border-accent bg-accent/10",
+      )}>
+        <input
+          type="checkbox"
+          checked={!!filters.mostrarNaoComerciais}
+          onChange={(e) => onChange({ ...filters, mostrarNaoComerciais: e.target.checked })}
+        />
+        {t("Mostrar não comerciais")}
+      </label>
+
       {(filters.search ||
         filters.owner ||
         marcadoresEscolhidos.length > 0 ||
         filters.overdueOnly ||
+        filters.mostrarNaoComerciais ||
         filters.lostReason ||
         filters.lostCategory ||
         (filters.status && filters.status !== "all")) && (

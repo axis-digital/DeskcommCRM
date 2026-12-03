@@ -31,6 +31,7 @@
  * pode recusar com uma frase diferente da que o servidor usa.
  */
 import { useEffect, useRef, useState } from "react";
+import Link from "next/link";
 import { useQueryClient } from "@tanstack/react-query";
 
 import { Button } from "@/components/ui/button";
@@ -43,10 +44,11 @@ import {
   recusaDoMotivoDoNaoComercial,
 } from "@/lib/leads/elegibilidade-comercial";
 import type { Lead } from "@/lib/types/leads";
+import { TIPOS_ATENDIMENTO, ROTULOS_TIPO_ATENDIMENTO, type TipoAtendimento } from "@/lib/atendimentos/contratos";
 
 type Estado = Pick<
   Lead,
-  "id" | "status" | "nao_comercial_em" | "nao_comercial_motivo"
+  "id" | "status" | "nao_comercial_em" | "nao_comercial_motivo" | "nao_comercial_tipo"
 > & { nao_comercial_por?: string | null };
 
 interface Resposta {
@@ -63,6 +65,7 @@ export function ClassificacaoComercial({ lead, podeEditar }: { lead: Estado; pod
   const [estado, setEstado] = useState<Estado>(lead);
   const [confirmando, setConfirmando] = useState(false);
   const [motivo, setMotivo] = useState("");
+  const [tipo, setTipo] = useState<TipoAtendimento | "">("");
   const [ocupado, setOcupado] = useState(false);
   const [erro, setErro] = useState<string | null>(null);
   // Trava de UM clique: `ocupado` só chega à tela no próximo render, e dois
@@ -84,7 +87,8 @@ export function ClassificacaoComercial({ lead, podeEditar }: { lead: Estado; pod
   const naoComercial = ehNaoComercial(estado);
   const anonimizado = estado.nao_comercial_motivo === "anonimizado";
   const caminho = `/api/v1/leads/${lead.id}/classificacao-comercial`;
-  const recusa = recusaDoMotivoDoNaoComercial(motivo);
+  const motivoEfetivo = motivo.trim() || (tipo ? ROTULOS_TIPO_ATENDIMENTO[tipo] : "");
+  const recusa = recusaDoMotivoDoNaoComercial(motivoEfetivo);
   // O motivo escrito pela equipe aparece COMO FOI ESCRITO. Só o carimbo da
   // anonimização (item 3) tem rótulo próprio, porque ali o texto não é mais da
   // equipe: foi a cascata de LGPD que o substituiu.
@@ -101,7 +105,7 @@ export function ClassificacaoComercial({ lead, podeEditar }: { lead: Estado; pod
       const resposta =
         metodo === "DELETE"
           ? await apiClient.delete<Resposta>(caminho)
-          : await apiClient.post<Resposta>(caminho, { motivo });
+          : await apiClient.post<Resposta>(caminho, { motivo: motivoEfetivo, tipo });
       if (vivo.current) {
         setEstado(resposta.data.lead);
         setConfirmando(false);
@@ -111,6 +115,7 @@ export function ClassificacaoComercial({ lead, podeEditar }: { lead: Estado; pod
       // de funil, previsão e as taxas por etapa. Sem isto a tela mente até o
       // próximo carregamento — o defeito clássico de "salvei e nada mudou".
       void qc.invalidateQueries({ queryKey: ["board"] });
+      void qc.invalidateQueries({ queryKey: ["atendimentos"] });
       void qc.invalidateQueries({ queryKey: ["timeline", lead.id] });
       void qc.invalidateQueries({ queryKey: ["leads-at-risk"] });
       void qc.invalidateQueries({ queryKey: ["metrics"] });
@@ -152,6 +157,9 @@ export function ClassificacaoComercial({ lead, podeEditar }: { lead: Estado; pod
               "Histórico preservado. Este negócio fica fora do Radar e das métricas comerciais, e os follow-ups dele não enviam.",
             )}
           </p>
+          <Link className="text-primary underline underline-offset-4" href={`/app/crm/atendimentos?lead=${lead.id}`}>
+            {t("Abrir Atendimentos")}
+          </Link>
         </>
       )}
       {anonimizado && (
@@ -168,23 +176,34 @@ export function ClassificacaoComercial({ lead, podeEditar }: { lead: Estado; pod
         confirmando ? (
           <div className="space-y-2">
             {!naoComercial && (
-              <label className="block space-y-1">
-                <span>{t("Motivo da classificação")}</span>
-                <textarea
-                  className="block w-full rounded-md border bg-background p-2"
-                  value={motivo}
-                  disabled={ocupado}
-                  maxLength={MAX_MOTIVO_NAO_COMERCIAL}
-                  rows={2}
-                  aria-describedby="classificacao-motivo-ajuda"
-                  onChange={(e) => setMotivo(e.target.value)}
-                />
-                <span id="classificacao-motivo-ajuda" className="text-xs text-muted-foreground">
-                  {t(
-                    "Escreva o que decide o caso (golpe, spam, contato sem finalidade comercial…).",
-                  )}
-                </span>
-              </label>
+              <>
+                <label className="block space-y-1">
+                  <span>{t("Motivo da classificação")}</span>
+                  <select
+                    className="min-h-11 w-full rounded-md border border-input bg-background px-3 py-2 text-base focus-visible:ring-2 focus-visible:ring-ring md:text-sm"
+                    value={tipo}
+                    disabled={ocupado}
+                    required
+                    onChange={(e) => setTipo(e.target.value as TipoAtendimento | "")}
+                  >
+                    <option value="">{t("Selecione o motivo")}</option>
+                    {TIPOS_ATENDIMENTO.map((opcao) => (
+                      <option key={opcao} value={opcao}>{t(ROTULOS_TIPO_ATENDIMENTO[opcao])}</option>
+                    ))}
+                  </select>
+                </label>
+                <label className="block space-y-1">
+                  <span>{t("Detalhamento (opcional)")}</span>
+                  <textarea
+                    className="w-full rounded-md border bg-background p-2 text-base md:text-sm"
+                    value={motivo}
+                    disabled={ocupado}
+                    maxLength={MAX_MOTIVO_NAO_COMERCIAL}
+                    rows={2}
+                    onChange={(e) => setMotivo(e.target.value)}
+                  />
+                </label>
+              </>
             )}
             <p className="text-xs text-muted-foreground">
               {naoComercial
@@ -198,7 +217,7 @@ export function ClassificacaoComercial({ lead, podeEditar }: { lead: Estado; pod
             <div className="flex flex-wrap gap-2">
               <Button
                 size="sm"
-                disabled={ocupado || (!naoComercial && recusa !== null)}
+                disabled={ocupado || (!naoComercial && (!tipo || recusa !== null))}
                 onClick={() => void enviar(naoComercial ? "DELETE" : "POST")}
               >
                 {ocupado ? t("Salvando…") : t("Confirmar classificação")}
@@ -229,6 +248,7 @@ export function ClassificacaoComercial({ lead, podeEditar }: { lead: Estado; pod
             disabled={ocupado}
             onClick={() => {
               setMotivo("");
+              setTipo("");
               setErro(null);
               setConfirmando(true);
             }}

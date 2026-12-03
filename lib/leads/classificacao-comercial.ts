@@ -14,7 +14,8 @@
  *  - não muda etapa, `closed_at`, `lost_reason` nem toca `contacts` e
  *    `conversations`: contato, conversa, mensagens, anexos e atividades ficam
  *    onde estão;
- *  - não apaga nada. Reverter é gravar `null` nas três colunas.
+ *  - não apaga nada. Reverter limpa a classificação e encerra a demanda própria.
+ *  - a RPC une classificação, demanda e cancelamento de follow-ups numa transação.
  *
  * ─── Falha da timeline é BAIXO, a classificação é ALTO ──────────────────────
  *
@@ -26,6 +27,9 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 
 import { audit } from "@/lib/audit";
+import { z } from "zod";
+import { TIPOS_ATENDIMENTO } from "@/lib/atendimentos/contratos";
+import { executarRpcAtendimento } from "@/lib/atendimentos/servico";
 import { emitLeadActivity } from "@/lib/leads/activity-emitter";
 import { registraFalhaDeAtividade } from "@/lib/leads/activity-write-failure";
 import {
@@ -73,6 +77,8 @@ export interface ClassificarInput {
   leadId: string;
   /** O motivo declarado pela equipe. Obrigatório na classificação. */
   motivo?: unknown;
+  /** Opcional apenas para preservar integrações anteriores à fila. */
+  tipo?: unknown;
   actorUserId: string;
   requestId: string;
 }
@@ -142,68 +148,18 @@ export async function classificaNegocioComoNaoComercial(
     return { ok: true, jaEstava: true, lead: linha as unknown as Record<string, unknown> };
   }
 
-  const agora = new Date().toISOString();
-  // ─── COMPARE-AND-SET, não "escreve quem chegou por último" ────────────────
-  //
-  // O mantenedor mediu (17/11) que a trava era só `nao_comercial_em is null`:
-  // o `status` lido acima NÃO entrava no filtro, então um negócio fechado entre
-  // a leitura e a escrita era classificado assim mesmo e ficava `won` +
-  // `nao_comercial_em`, estado que a própria régua pura recusa. O filtro agora
-  // exige o MESMO estado que a leitura viu: ainda não classificado E com o
-  // mesmo `status`. Zero linhas = a corrida foi perdida, e a resposta diz isso.
-  const { data: atualizado, error: updErr } = await supabase
-    .from("crm_leads")
-    .update({
-      nao_comercial_em: agora,
-      nao_comercial_motivo: decisao.motivo,
-      nao_comercial_por: input.actorUserId,
-    })
-    .eq("organization_id", input.organizationId)
-    .eq("id", input.leadId)
-    .is("nao_comercial_em", null)
-    .eq("status", linha.status)
-    .select(COLUNAS_LIDAS)
-    .maybeSingle();
-
-  if (updErr) {
-    return { ok: false, codigo: "internal_error", mensagem: updErr.message, httpStatus: 500 };
-  }
-  if (atualizado === null) {
-    // Corrida perdida: a linha mudou entre a leitura e a escrita. Reler e dizer
-    // a VERDADE do estado novo — "conflito" para o que fechou e para o que já
-    // foi classificado; "já estava" quando a outra sessão gravou exatamente o
-    // que este pedido queria, porque aí não há o que desfazer nem o que mentir.
-    const { linha: agoraLinha, erro: erroDaReleitura } = await lerLead(
-      supabase,
-      input.organizationId,
-      input.leadId,
-    );
-    if (erroDaReleitura) {
-      return { ok: false, codigo: "internal_error", mensagem: erroDaReleitura, httpStatus: 500 };
-    }
-    if (agoraLinha === null) return naoEncontrado;
-    const depois = decidirClassificacao(estadoDa(agoraLinha), input.motivo);
-    if (depois.acao === "nada") {
-      return { ok: true, jaEstava: true, lead: agoraLinha as unknown as Record<string, unknown> };
-    }
-    if (depois.acao === "recusar") {
-      return {
-        ok: false,
-        codigo: depois.codigo,
-        mensagem: depois.mensagem,
-        httpStatus: depois.httpStatus,
-      };
-    }
-    // Filtro casou zero linhas e a releitura diz "dá para classificar": a linha
-    // mudou de novo entre a escrita e a releitura. Conflito, nunca sobrescrita.
-    return {
-      ok: false,
-      codigo: "classificacao_conflitante",
-      mensagem:
-        "Este negócio foi classificado por outra pessoa enquanto você decidia. Reveja antes de mudar a classificação.",
-      httpStatus: 409,
-    };
-  }
+  const tipo = input.tipo === undefined ? null : z.enum(TIPOS_ATENDIMENTO).safeParse(input.tipo);
+  if (tipo !== null && !tipo.success) return { ok: false, codigo: "validation_failed", mensagem: "Escolha um motivo de atendimento válido.", httpStatus: 422 };
+  const resultado = await executarRpcAtendimento("fn_crm_atendimento_classificar", {
+    p_org: input.organizationId,
+    p_lead: input.leadId,
+    p_motivo: decisao.motivo,
+    p_tipo: tipo?.data ?? null,
+    p_actor: input.actorUserId,
+    p_expected_status: linha.status,
+  });
+  if (!resultado.ok) return resultado;
+  if (resultado.jaEstava) return { ok: true, jaEstava: true, lead: resultado.lead as unknown as Record<string, unknown> };
 
   await registrarNaTimeline(supabase, {
     organizationId: input.organizationId,
@@ -215,7 +171,7 @@ export async function classificaNegocioComoNaoComercial(
     desfecho: "nao_comercial",
   });
 
-  return { ok: true, jaEstava: false, lead: atualizado as unknown as Record<string, unknown> };
+  return { ok: true, jaEstava: false, lead: resultado.lead as unknown as Record<string, unknown> };
 }
 
 export async function reverteClassificacaoNaoComercial(
@@ -231,53 +187,14 @@ export async function reverteClassificacaoNaoComercial(
   }
 
   const motivoAnterior = motivoParaATimeline(linha.nao_comercial_motivo);
-  // ─── COMPARE-AND-SET no sentido inverso ───────────────────────────────────
-  //
-  // Antes o filtro era `.not("nao_comercial_em", "is", null)` — "está
-  // classificado?" e nada mais. Uma reversão atrasada apagava uma classificação
-  // MAIS NOVA que chegou no meio (o ciclo A-B-A que o mantenedor descreveu). O
-  // filtro agora exige o carimbo EXATO que a leitura viu: se alguém reclassificou
-  // nesse meio-tempo, `nao_comercial_em` é outro instante e a escrita não casa.
-  const { data: atualizado, error: updErr } = await supabase
-    .from("crm_leads")
-    .update({
-      nao_comercial_em: null,
-      nao_comercial_motivo: null,
-      nao_comercial_por: null,
-    })
-    .eq("organization_id", input.organizationId)
-    .eq("id", input.leadId)
-    .eq("nao_comercial_em", linha.nao_comercial_em as string)
-    .select(COLUNAS_LIDAS)
-    .maybeSingle();
-
-  if (updErr) {
-    return { ok: false, codigo: "internal_error", mensagem: updErr.message, httpStatus: 500 };
-  }
-  if (atualizado === null) {
-    // Zero linhas: a classificação que esta sessão leu não está mais lá. Reler
-    // para não mentir — "já estava comercial" só é verdade se o negócio está
-    // comercial AGORA.
-    const { linha: agoraLinha, erro: erroDaReleitura } = await lerLead(
-      supabase,
-      input.organizationId,
-      input.leadId,
-    );
-    if (erroDaReleitura) {
-      return { ok: false, codigo: "internal_error", mensagem: erroDaReleitura, httpStatus: 500 };
-    }
-    if (agoraLinha === null) return naoEncontrado;
-    if (!ehNaoComercial(agoraLinha)) {
-      return { ok: true, jaEstava: true, lead: agoraLinha as unknown as Record<string, unknown> };
-    }
-    return {
-      ok: false,
-      codigo: "classificacao_conflitante",
-      mensagem:
-        "Este negócio foi classificado por outra pessoa enquanto você decidia. Reveja antes de mudar a classificação.",
-      httpStatus: 409,
-    };
-  }
+  const resultado = await executarRpcAtendimento("fn_crm_atendimento_restaurar", {
+    p_org: input.organizationId,
+    p_lead: input.leadId,
+    p_actor: input.actorUserId,
+    p_expected_em: linha.nao_comercial_em,
+  });
+  if (!resultado.ok) return resultado;
+  if (resultado.jaEstava) return { ok: true, jaEstava: true, lead: resultado.lead as unknown as Record<string, unknown> };
 
   await registrarNaTimeline(supabase, {
     organizationId: input.organizationId,
@@ -289,7 +206,7 @@ export async function reverteClassificacaoNaoComercial(
     desfecho: "comercial",
   });
 
-  return { ok: true, jaEstava: false, lead: atualizado as unknown as Record<string, unknown> };
+  return { ok: true, jaEstava: false, lead: resultado.lead as unknown as Record<string, unknown> };
 }
 
 /**

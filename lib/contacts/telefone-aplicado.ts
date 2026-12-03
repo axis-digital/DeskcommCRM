@@ -134,7 +134,7 @@ async function registrarCampoAplicadoNaTimeline(
     const [{ data: leads }, { data: defaultPipeline }] = await Promise.all([
       db
         .from("crm_leads")
-        .select("id, organization_id, pipeline_id, status, last_activity_at, created_at")
+        .select("id, organization_id, pipeline_id, status, nao_comercial_em, last_activity_at, created_at")
         .eq("organization_id", p.organizationId)
         .eq("contact_id", p.contactId),
       db
