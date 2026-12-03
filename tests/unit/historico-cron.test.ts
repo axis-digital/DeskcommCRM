@@ -53,17 +53,12 @@ vi.mock("@/lib/channels/historico/quedas", () => ({
 // importa que o cron a chame DEPOIS das rodadas, com o prazo, e que falha dela não tire a resposta.
 const midiaEspiao = vi.hoisted(() => ({
   backfill: vi.fn(async (_admin: unknown) => ({ organizacoes: 0, marcadas: 0 })),
-  drenar: vi.fn(async (_admin: unknown, _opcoes: { canal: unknown; prazo?: number }) => ({ baixadas: 0 })),
+  drenar: vi.fn(async (_admin: unknown, _opcoes: { prazo?: number }) => ({ baixadas: 0 })),
   ordem: [] as string[],
 }));
 vi.mock("@/lib/channels/historico/midia", () => ({
   prepararBackfillDeMidia: midiaEspiao.backfill,
   drenarMidiasPendentes: midiaEspiao.drenar,
-}));
-const wahaEspiao = vi.hoisted(() => ({ canal: { baixarMidiaDaMensagem: vi.fn() } as unknown }));
-vi.mock("@/lib/waha/client", async (importOriginal) => ({
-  ...(await importOriginal<typeof ClienteWaha>()),
-  getWahaClient: () => wahaEspiao.canal,
 }));
 vi.mock("@/lib/channels/historico/avisos-da-queda", () => ({ fecharAvisosDeClienteRespondido: vi.fn(async () => 0) }));
 vi.mock("@/lib/supabase/admin", () => ({
@@ -124,7 +119,6 @@ beforeEach(() => {
   h.aposSelect = null;
   h.avancoPorRodada = 0;
   h.statusDaRodada = {};
-  wahaEspiao.canal = { baixarMidiaDaMensagem: vi.fn() };
   midiaEspiao.backfill.mockClear();
   midiaEspiao.drenar.mockClear();
   midiaEspiao.ordem.length = 0;
@@ -233,7 +227,7 @@ describe("cron da importação do histórico (#999)", () => {
     expect(auditEspiao.mock.calls.every(([e]) => e.organizationId === "org")).toBe(true);
   });
 
-  it("depois das rodadas, marca o backfill e drena a mídia do histórico com o canal e o prazo (#87)", async () => {
+  it("depois das rodadas, marca o backfill e drena a mídia do histórico com o prazo da chamada (#87)", async () => {
     h.tabela = [linha("a")];
     midiaEspiao.backfill.mockImplementation(async () => (midiaEspiao.ordem.push("backfill"), { organizacoes: 1, marcadas: 4 }));
     midiaEspiao.drenar.mockImplementation(async () => (midiaEspiao.ordem.push("drenar"), { baixadas: 3 }));
@@ -244,7 +238,6 @@ describe("cron da importação do histórico (#999)", () => {
     expect(midiaEspiao.ordem).toEqual(["rodadas-lidas", "backfill", "drenar"]);
     expect(h.rodadas.map((x) => x.id)).toEqual(["a"]);
     const opcoes = midiaEspiao.drenar.mock.calls[0]![1];
-    expect(opcoes.canal).toBe(wahaEspiao.canal);
     expect(opcoes.prazo).toBe(h.rodadas[0]!.opcoes!.prazo); // o MESMO prazo da chamada
     expect((await r.json()).data.midia).toEqual({ marcadas: 4, drenagem: { baixadas: 3 } });
   });
@@ -261,12 +254,6 @@ describe("cron da importação do histórico (#999)", () => {
     const r = await chamar();
     expect(r.status).toBe(200);
     expect(h.rodadas.map((x) => x.id)).toEqual(["a"]);
-  });
-
-  it("sem WAHA configurado a drenagem espera, sem erro", async () => {
-    wahaEspiao.canal = null;
-    await chamar();
-    expect(midiaEspiao.drenar).not.toHaveBeenCalled();
   });
 
   it("rodada que lança não derruba o lote", async () => {

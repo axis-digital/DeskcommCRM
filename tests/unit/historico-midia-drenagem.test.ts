@@ -11,6 +11,8 @@
 import { describe, expect, it, vi } from "vitest";
 
 vi.mock("@/lib/logger", () => ({ logger: { warn: vi.fn(), error: vi.fn(), info: vi.fn() } }));
+const waha = vi.hoisted(() => ({ canal: null as unknown }));
+vi.mock("@/lib/waha/client", () => ({ getWahaClient: () => waha.canal }));
 
 import {
   configDoBackfill,
@@ -382,6 +384,22 @@ describe("drenarMidiasPendentes", () => {
 
     expect(r.parou).toBe("prazo");
     expect(pedidos).toHaveLength(0);
+  });
+
+  it("sem canal configurado a drenagem espera, sem ler o banco e sem erro", async () => {
+    const banco = bancoFalso({ ...baseDeCenario(), messages: [pendente("m1")] });
+    waha.canal = null;
+    expect((await drenarMidiasPendentes(banco.admin, { lote: 10 })).parou).toBe("sem_canal");
+    expect(banco.leituras()).toBe(0);
+  });
+
+  it("sem `canal` nas opções usa o da instalação", async () => {
+    const banco = bancoFalso({ ...baseDeCenario(), messages: [pendente("m1")] });
+    const { canal, pedidos } = canalQue({ "false_5511900000001@c.us_m1": { url: "http://waha/m1", erro: false } });
+    waha.canal = canal;
+    const r = await drenarMidiasPendentes(banco.admin, { lote: 10 });
+    expect(pedidos).toHaveLength(1);
+    expect(r.baixadas).toBe(1);
   });
 
   it("lote 0 desliga a drenagem: nem lê o banco", async () => {

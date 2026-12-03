@@ -58,7 +58,6 @@ import {
 } from "@/lib/channels/historico/quedas";
 import { drenarMidiasPendentes, prepararBackfillDeMidia } from "@/lib/channels/historico/midia";
 import { rodarUmaRodada, TETO_PADRAO } from "@/lib/channels/historico/rodada";
-import { getWahaClient } from "@/lib/waha/client";
 import { recursoOcioso } from "@/lib/cron/piso-ocioso";
 import { logger } from "@/lib/logger";
 import { STATUS_OPERANTE, ehOperante, statusDaOrgEmbutida } from "@/lib/organizacao/operante";
@@ -249,9 +248,7 @@ async function handle(req: NextRequest): Promise<Response> {
   const midia = { marcadas: 0, drenagem: null as Awaited<ReturnType<typeof drenarMidiasPendentes>> | null };
   await passo("mídia do histórico", async () => {
     midia.marcadas = (await prepararBackfillDeMidia(admin)).marcadas;
-    // Sem WAHA configurado não há de onde baixar: a marca fica e a drenagem espera.
-    const canal = getWahaClient();
-    if (canal) midia.drenagem = await drenarMidiasPendentes(admin, { canal, prazo });
+    midia.drenagem = await drenarMidiasPendentes(admin, { prazo });
   });
 
   return ok({ encontradas: linhas.length, rodadas, puladas, falhas, status, recuperacoes, midia }, { requestId });

@@ -47,6 +47,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { MARGEM_PARA_CHAMADA_MS, TETO_DO_DOWNLOAD_MS } from "@/lib/channels/historico/prazo";
 import { logger } from "@/lib/logger";
 import { STATUS_OPERANTE } from "@/lib/organizacao/operante";
+import { getWahaClient } from "@/lib/waha/client";
 import { bareWaMessageId, chatIdFromWaMessageId } from "@/lib/waha/message-id";
 
 /** Tentativas sem veredito antes de a mídia virar `indisponivel`. */
@@ -296,7 +297,7 @@ export interface ResultadoDaDrenagem {
   pendentes: number;
   ja_resolvidas: number;
   chamadas: number;
-  parou: "fila_vazia" | "lote" | "prazo" | "erro_do_canal" | "desligada";
+  parou: "fila_vazia" | "lote" | "prazo" | "erro_do_canal" | "desligada" | "sem_canal";
 }
 
 export interface OpcoesDaDrenagem {
@@ -304,7 +305,8 @@ export interface OpcoesDaDrenagem {
   /** Epoch ms: passado `prazo - MARGEM_PARA_CHAMADA_MS` não começa outra chamada ao canal. */
   prazo?: number;
   relogio?: () => number;
-  canal: CanalDeMidia;
+  /** Ausente = o canal da instalação; `null` = sem canal configurado (a drenagem espera). */
+  canal?: CanalDeMidia | null;
 }
 
 interface PendenteLida {
@@ -340,6 +342,9 @@ export async function drenarMidiasPendentes(
 ): Promise<ResultadoDaDrenagem> {
   const lote = opcoes.lote ?? loteDeMidiasDoAmbiente();
   if (lote <= 0) return { ...VAZIA, parou: "desligada" };
+  // Sem canal configurado não há de onde baixar: a marca fica e a drenagem espera.
+  const canal = opcoes.canal === undefined ? getWahaClient() : opcoes.canal;
+  if (!canal) return { ...VAZIA, parou: "sem_canal" };
   const relogio = opcoes.relogio ?? Date.now;
   const semTempo = () => opcoes.prazo !== undefined && opcoes.prazo - relogio() < MARGEM_PARA_CHAMADA_MS;
   const r: ResultadoDaDrenagem = { ...VAZIA };
@@ -434,7 +439,7 @@ export async function drenarMidiasPendentes(
     }
     r.chamadas += 1;
     try {
-      const v = await resolverUmaMidia(admin, opcoes.canal, {
+      const v = await resolverUmaMidia(admin, canal, {
         organizationId: l.organization_id,
         conversationId: l.conversation_id,
         mensagem: { id: l.id, metadata: l.metadata },
