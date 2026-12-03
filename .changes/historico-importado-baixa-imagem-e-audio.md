@@ -10,5 +10,6 @@ e aos poucos, a imagem e o áudio dessas conversas, sem nenhum clique. O que o W
 guarda aparece como indisponível, e nenhuma mensagem antiga dispara resposta de agente,
 automação, notificação ou transcrição. Para as conversas importadas antes, o administrador da instalação pode ligar a recuperação por
 empresa (ainda sem tela), com janela de 30 dias por padrão. O ritmo é de 10 arquivos por minuto
-(`HISTORICO_MIDIA_LOTE`, 0 desliga) e a atualização aplica a estrutura sozinha, sem exigir
+(`HISTORICO_MIDIA_LOTE`, 0 desliga), com teto de 5000 por dia (`HISTORICO_MIDIA_MAX_POR_DIA`,
+cerca de 1,2 GB por dia em cada lugar onde o arquivo é guardado), e a atualização aplica a estrutura sozinha, sem exigir
 configuração na VPS.

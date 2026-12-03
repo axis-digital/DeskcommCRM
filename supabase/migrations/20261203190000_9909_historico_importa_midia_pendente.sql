@@ -157,11 +157,12 @@ $$;
 revoke all on function public.fn_importar_historico_wa(uuid, uuid, jsonb) from public, anon, authenticated;
 grant execute on function public.fn_importar_historico_wa(uuid, uuid, jsonb) to service_role;
 
--- Índice parcial das PENDENTES: o cron lê "as mais novas pendentes" a cada minuto e
+-- Índice parcial das PENDENTES (por canal, para a reserva da 9910 ler as mais novas de cada
+-- canal sem varrer as dos outros): o cron lê "as mais novas pendentes" a cada minuto e
 -- o portão do cron pergunta se existe alguma. Só entram linhas `pendente`, que são
 -- poucas (a drenagem as esvazia): o índice nasce quase vazio.
 create index if not exists messages_midia_historico_pendente_idx
-  on public.messages (sent_at desc)
+  on public.messages (channel_session_id, sent_at desc)
   where (metadata ->> 'media_status') = 'pendente'
     and (metadata ->> 'historico_importado') = 'true';
 

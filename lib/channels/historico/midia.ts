@@ -34,13 +34,15 @@
  * padrão 90) e só em lotes pequenos, enquanto a fila da organização estiver
  * curta. O cron retoma a cada minuto até esvaziar a janela.
  *
- * ─── Disco ──────────────────────────────────────────────────────────────────
+ * ─── Disco e volume ─────────────────────────────────────────────────────────
  *
- * O app NÃO consegue medir o disco livre de quem guarda o arquivo (o `/app/.media`
- * do WAHA e o Storage do Supabase moram em outra máquina ou contêiner), então não
- * existe "parar se o livre cair abaixo de X" aqui — fingir essa guarda seria pior
- * que não tê-la. O freio é de vazão: lote de `HISTORICO_MIDIA_LOTE` downloads por
- * minuto (0 desliga a drenagem inteira), janela por data e teto por rodada.
+ * O app NÃO consegue medir o disco livre de quem guarda o arquivo (o `/app/.media` do WAHA
+ * e o Storage do Supabase moram em outra máquina ou contêiner), então não existe "parar se
+ * o livre cair abaixo de X" aqui — fingir essa guarda seria pior que não tê-la. Os freios
+ * são de VOLUME: lote de `HISTORICO_MIDIA_LOTE` downloads por minuto (0 desliga), teto de
+ * `HISTORICO_MIDIA_MAX_POR_DIA` pedidos por dia na instalação (padrão 5000 ≈ 1,2 GB/dia no
+ * Storage e outro tanto no WAHA, a ~250 KB cada; 0 tira o teto), janela por data no backfill
+ * e teto por rodada dele.
  */
 import type { SupabaseClient } from "@supabase/supabase-js";
 
@@ -52,8 +54,19 @@ import { bareWaMessageId, chatIdFromWaMessageId } from "@/lib/waha/message-id";
 
 /** Tentativas sem veredito antes de a mídia virar `indisponivel`. */
 export const LIMITE_DE_TENTATIVAS_DE_MIDIA = 3;
+/**
+ * No cron, tempo esgotado NÃO gasta as 3 tentativas: um WAHA lento (disco e CPU
+ * apertados, o contexto do incidente de 03/12) faria uma mídia que o WhatsApp ainda
+ * guarda virar `indisponivel` para sempre. Tem limite próprio, bem maior, e a reserva
+ * de 5 min vale de espera entre as tentativas (20 tempos esgotados ≈ 1h40).
+ */
+export const LIMITE_DE_TIMEOUTS_NO_CRON = 20;
+/** Quanto a execução do cron segura as linhas que reservou. Passado isto, voltam à fila. */
+export const RESERVA_DA_MIDIA_SEGUNDOS = 300;
 /** Downloads por execução do cron (1 por minuto). Cabe no teto de chamadas da rodada. */
 export const LOTE_PADRAO_DE_MIDIAS = 10;
+/** Pedidos de mídia do histórico por dia, na instalação inteira (≈ 1,2 GB/dia a 250 KB). */
+export const TETO_PADRAO_POR_DIA = 5000;
 /** Janela padrão do backfill, em dias. */
 export const JANELA_PADRAO_DO_BACKFILL_DIAS = 30;
 /** Teto padrão da janela que a organização pode escolher. */
@@ -76,11 +89,11 @@ export interface CanalDeMidia {
 export type VereditoDaMidia =
   /** URL obtida; `media.persist_requested` emitido. */
   | "baixada"
-  /** Sem arquivo e sem volta: `erro` do canal ou 3ª tentativa. */
+  /** Sem arquivo e sem volta: `erro` do canal ou o limite de tentativas. */
   | "indisponivel"
-  /** Tentativa contada; segue `pendente`. */
+  /** Tentativa contada (ou não); segue `pendente`. */
   | "pendente"
-  /** Outro caminho resolveu a linha antes: nada foi feito. */
+  /** Outro caminho resolveu a linha (ou a LGPD a apagou) antes: nada foi feito. */
   | "ja_resolvida";
 
 export function mensagemDeErro(err: unknown): string {
@@ -100,79 +113,98 @@ export function ehTempoEsgotado(err: unknown): boolean {
   return err instanceof Error && err.message.startsWith("waha_timeout");
 }
 
-/** O canal respondeu, mas recusou ESTA mídia (HTTP de erro): falha da mensagem, não do canal. */
-function ehErroDaMensagem(err: unknown): boolean {
-  return err instanceof Error && err.message.startsWith("waha_media_");
+type FalhaDoCanal = "tempo" | "mensagem" | "canal";
+
+/**
+ * De quem é a falha. `mensagem`: o canal respondeu e recusou ESTA mídia (404, 410, 500...);
+ * `tempo`: o pedido estourou; `canal`: o canal não está em condições (rede, 408, 429, 502,
+ * 503, 504, erro desconhecido). Só a segunda e a terceira dizem algo sobre o resto da fila.
+ */
+export function classificarFalhaDoCanal(err: unknown): FalhaDoCanal {
+  if (ehTempoEsgotado(err)) return "tempo";
+  const status = /^waha_media_(\d{3})/.exec(err instanceof Error ? err.message : "")?.[1];
+  if (!status) return "canal";
+  const n = Number(status);
+  return n === 408 || n === 429 || n >= 502 ? "canal" : "mensagem";
 }
 
-async function atualizarMensagem(
-  admin: SupabaseClient,
-  organizationId: string,
-  id: string,
-  patch: Record<string, unknown>,
-  soSePendente = false,
-): Promise<boolean> {
-  const base = admin
-    .from("messages")
-    .update(patch as never)
-    .eq("id", id)
-    .eq("organization_id", organizationId);
-  if (!soSePendente) {
-    const { error } = await base;
-    if (error) throw new Error(`messages_update_midia: ${mensagemDeErro(error)}`);
-    return true;
-  }
-  // A guarda: se a rodada manual e o cron pegaram a mesma linha, só um grava e emite.
-  const { data, error } = await base.eq("metadata->>media_status", "pendente").select("id");
-  if (error) throw new Error(`messages_update_midia: ${mensagemDeErro(error)}`);
-  return (data ?? []).length > 0;
-}
+/** `rodada`: a página da importação em andamento. `cron`: a drenagem de um lote, sem pressa e sem parar por uma mídia ruim. */
+export type ModoDaMidia = "rodada" | "cron";
 
 export interface PedidoDeMidia {
   organizationId: string;
   conversationId: string;
-  /** A linha de `messages`, com o `metadata` que foi lido. */
-  mensagem: { id: string; metadata: Record<string, unknown> | null };
+  /** A linha de `messages`. O estado dela NÃO é lido aqui: toda escrita é patch guardado no banco. */
+  mensagem: { id: string };
   nomeNoCanal: string;
   chatId: string;
   messageIdNoCanal: string;
-  /** Só grava se a linha ainda estiver `pendente` (o cron, que concorre com a rodada). */
-  soSePendente?: boolean;
-  /**
-   * Falha de transporte que NÃO é da mensagem (canal fora do ar) conta tentativa?
-   * A rodada manual conta (comportamento histórico); o cron não: uma queda do
-   * WAHA não pode gastar as três tentativas das mídias da frente da fila.
-   */
-  contarFalhaDeRede?: boolean;
+  modo?: ModoDaMidia;
+}
+
+async function aplicarNaMensagem(
+  admin: SupabaseClient,
+  organizationId: string,
+  id: string,
+  de: "pendente" | "solicitada",
+  patch: Record<string, unknown>,
+  opcoes: { mediaUrl?: string; limparUrl?: boolean } = {},
+): Promise<boolean> {
+  const { data, error } = await admin.rpc(
+    "fn_historico_aplicar_midia" as never,
+    {
+      p_org: organizationId,
+      p_id: id,
+      p_de: de,
+      p_patch: patch,
+      p_media_url: opcoes.mediaUrl ?? null,
+      p_limpar_url: opcoes.limparUrl ?? false,
+    } as never,
+  );
+  if (error) throw new Error(`messages_update_midia: ${mensagemDeErro(error)}`);
+  return data === true;
+}
+
+/** Conta UMA tentativa (ou tempo esgotado) no banco; `indisponivel` ao chegar no limite. */
+async function contarNoBanco(
+  admin: SupabaseClient,
+  organizationId: string,
+  id: string,
+  chave: "tentativas_midia" | "timeouts_midia",
+  limite: number,
+): Promise<"pendente" | "indisponivel" | "ja_resolvida"> {
+  const { data, error } = await admin.rpc(
+    "fn_historico_contar_tentativa" as never,
+    {
+      p_org: organizationId,
+      p_id: id,
+      p_chave: chave,
+      p_limite: limite,
+    } as never,
+  );
+  if (error) throw new Error(`messages_update_midia: ${mensagemDeErro(error)}`);
+  if (data === "indisponivel") return "indisponivel";
+  return data === "pendente" ? "pendente" : "ja_resolvida";
 }
 
 /**
- * Pede UMA mídia ao canal e aplica o veredito na linha. Lança quando o canal
- * falha por transporte (menos o tempo esgotado e a 3ª tentativa, que são
- * veredito); quem chama decide parar ou seguir.
+ * Pede UMA mídia ao canal e aplica o veredito na linha, SEMPRE por patch guardado no banco
+ * (`metadata || patch where media_status = 'pendente'`): linha anonimizada, já solicitada ou
+ * já guardada durante o download não é regravada, e o pedido de persistência sai no máximo
+ * uma vez por mídia, seja quem for que chegue depois.
+ *
+ * Modo `rodada`: falha de transporte ou da mensagem conta a tentativa e SOBE (a rodada
+ * para com o cursor firme); tempo esgotado conta e segue.
+ * Modo `cron`: só a falha do CANAL sobe (sem gastar a tentativa de ninguém); a recusa da
+ * mensagem conta e a fila segue; o tempo esgotado conta em `timeouts_midia` (limite maior).
  */
 export async function resolverUmaMidia(
   admin: SupabaseClient,
   canal: CanalDeMidia,
   pedido: PedidoDeMidia,
 ): Promise<VereditoDaMidia> {
-  const { organizationId, mensagem, soSePendente = false } = pedido;
-  const meta = mensagem.metadata ?? {};
-
-  /** Tentativa sem veredito: conta e, na 3ª, desiste da mídia. */
-  const contarTentativa = async (): Promise<{ desistiu: boolean }> => {
-    const tentativas = (typeof meta.tentativas_midia === "number" ? meta.tentativas_midia : 0) + 1;
-    if (tentativas < LIMITE_DE_TENTATIVAS_DE_MIDIA) {
-      await atualizarMensagem(admin, organizationId, mensagem.id, {
-        metadata: { ...meta, tentativas_midia: tentativas },
-      });
-      return { desistiu: false };
-    }
-    await atualizarMensagem(admin, organizationId, mensagem.id, {
-      metadata: { ...meta, tentativas_midia: tentativas, media_status: "indisponivel" },
-    });
-    return { desistiu: true };
-  };
+  const { organizationId, mensagem } = pedido;
+  const cron = pedido.modo === "cron";
 
   let resposta: { url: string | null; erro: boolean };
   try {
@@ -180,47 +212,61 @@ export async function resolverUmaMidia(
       pedido.nomeNoCanal,
       pedido.chatId,
       pedido.messageIdNoCanal,
-      {
-        tetoMs: TETO_DO_DOWNLOAD_MS,
-      },
+      { tetoMs: TETO_DO_DOWNLOAD_MS },
     );
   } catch (err) {
-    // Limite de 3 tentativas por mensagem: sem ele, uma mídia que o canal recusa
-    // SEMPRE (ex.: 500) travaria a frente da fila. Tempo esgotado em UM download
-    // não é o canal fora do ar: conta e segue.
-    if (!ehTempoEsgotado(err) && !ehErroDaMensagem(err) && !pedido.contarFalhaDeRede) throw err;
-    const { desistiu } = await contarTentativa();
-    if (desistiu) return "indisponivel";
-    if (ehTempoEsgotado(err)) return "pendente";
+    const falha = classificarFalhaDoCanal(err);
+    if (cron && falha === "canal") throw err;
+    // Limite por mensagem: sem ele, uma mídia que o canal recusa SEMPRE travaria a frente da fila.
+    const contagem =
+      cron && falha === "tempo"
+        ? await contarNoBanco(
+            admin,
+            organizationId,
+            mensagem.id,
+            "timeouts_midia",
+            LIMITE_DE_TIMEOUTS_NO_CRON,
+          )
+        : await contarNoBanco(
+            admin,
+            organizationId,
+            mensagem.id,
+            "tentativas_midia",
+            LIMITE_DE_TENTATIVAS_DE_MIDIA,
+          );
+    if (contagem !== "pendente") return contagem;
+    if (cron || falha === "tempo") return "pendente";
     throw err;
   }
 
   const { url, erro } = resposta;
   if (!url) {
-    // `erro: true` é "indisponível, não tente de novo". Sem URL e sem erro o canal
-    // não devolveu o arquivo agora (não é veredito): conta tentativa.
+    // `erro: true` é "indisponível, não tente de novo". Sem URL e sem erro o canal não
+    // devolveu o arquivo agora (não é veredito): conta tentativa.
     if (erro) {
-      const gravou = await atualizarMensagem(
-        admin,
-        organizationId,
-        mensagem.id,
-        { metadata: { ...meta, media_status: "indisponivel" } },
-        soSePendente,
-      );
+      const gravou = await aplicarNaMensagem(admin, organizationId, mensagem.id, "pendente", {
+        media_status: "indisponivel",
+      });
       return gravou ? "indisponivel" : "ja_resolvida";
     }
-    const { desistiu } = await contarTentativa();
-    return desistiu ? "indisponivel" : "pendente";
+    return contarNoBanco(
+      admin,
+      organizationId,
+      mensagem.id,
+      "tentativas_midia",
+      LIMITE_DE_TENTATIVAS_DE_MIDIA,
+    );
   }
 
-  // `solicitada` (e não `pendente`) para ninguém pedir de novo; o worker troca por
-  // `stored`. Leia-modifique-escreva: `historico_importado` fica.
-  const gravou = await atualizarMensagem(
+  // `solicitada` (e não `pendente`) para ninguém pedir de novo; o worker troca por `stored`.
+  // O patch preserva `historico_importado`: é ele que impede a derivação paga.
+  const gravou = await aplicarNaMensagem(
     admin,
     organizationId,
     mensagem.id,
-    { media_url: url, metadata: { ...meta, media_status: "solicitada" } },
-    soSePendente,
+    "pendente",
+    { media_status: "solicitada" },
+    { mediaUrl: url },
   );
   if (!gravou) return "ja_resolvida";
   const { error: erroDoEmit } = await admin.rpc(
@@ -235,11 +281,15 @@ export async function resolverUmaMidia(
     } as never,
   );
   if (erroDoEmit) {
-    // Desfaz para a próxima tentativa; o pedido não saiu.
-    await atualizarMensagem(admin, organizationId, mensagem.id, {
-      media_url: null,
-      metadata: meta,
-    });
+    // Desfaz para a próxima tentativa; o pedido não saiu. Só se ainda estiver `solicitada`.
+    await aplicarNaMensagem(
+      admin,
+      organizationId,
+      mensagem.id,
+      "solicitada",
+      { media_status: "pendente" },
+      { limparUrl: true },
+    );
     throw new Error(`emit_event: ${mensagemDeErro(erroDoEmit)}`);
   }
   return "baixada";
@@ -310,18 +360,36 @@ export function maximoDoBackfillDoAmbiente(
   return Math.min(n, 3650);
 }
 
+/**
+ * `HISTORICO_MIDIA_MAX_POR_DIA`: pedidos de mídia do histórico por dia, na instalação.
+ * Vazio/inválido = 5000 (≈ 1,2 GB/dia no Storage e outro tanto no `/app/.media` do WAHA, a
+ * ~250 KB); `0` tira o teto de propósito.
+ */
+export function tetoPorDiaDoAmbiente(valor = process.env.HISTORICO_MIDIA_MAX_POR_DIA): number {
+  if (valor === undefined || valor.trim() === "") return TETO_PADRAO_POR_DIA;
+  const n = Number(valor);
+  if (!Number.isInteger(n) || n < 0) return TETO_PADRAO_POR_DIA;
+  return Math.min(n, 1_000_000);
+}
+
 export interface ResultadoDaDrenagem {
+  /** Linhas reservadas e examinadas nesta execução. */
   examinadas: number;
   baixadas: number;
   indisponiveis: number;
   pendentes: number;
   ja_resolvidas: number;
   chamadas: number;
-  parou: "fila_vazia" | "lote" | "prazo" | "erro_do_canal" | "desligada" | "sem_canal";
+  /** Pedidos de mídia do histórico nas últimas 24 h, antes desta execução (null = teto desligado). */
+  pedidos_nas_24h: number | null;
+  parou:
+    "fila_vazia" | "lote" | "prazo" | "erro_do_canal" | "desligada" | "sem_canal" | "teto_diario";
 }
 
 export interface OpcoesDaDrenagem {
   lote?: number;
+  /** Teto de pedidos por dia da instalação; 0 = sem teto. Ausente = `HISTORICO_MIDIA_MAX_POR_DIA`. */
+  limiteDia?: number;
   /** Epoch ms: passado `prazo - MARGEM_PARA_CHAMADA_MS` não começa outra chamada ao canal. */
   prazo?: number;
   relogio?: () => number;
@@ -329,15 +397,19 @@ export interface OpcoesDaDrenagem {
   canal?: CanalDeMidia | null;
 }
 
-interface PendenteLida {
+/** Uma linha reservada: a mensagem, o nome da sessão no canal e o contato (já filtrado por organização no banco). */
+interface MidiaReservada {
   id: string;
   organization_id: string;
   conversation_id: string;
-  channel_session_id: string | null;
+  channel_session_id: string;
   contact_id: string | null;
   external_id: string;
   direction: string;
   metadata: Record<string, unknown> | null;
+  waha_session_name: string;
+  phone_number: string | null;
+  source_metadata: Record<string, unknown> | null;
 }
 
 const VAZIA: ResultadoDaDrenagem = {
@@ -347,20 +419,27 @@ const VAZIA: ResultadoDaDrenagem = {
   pendentes: 0,
   ja_resolvidas: 0,
   chamadas: 0,
+  pedidos_nas_24h: null,
   parou: "fila_vazia",
 };
 
 /**
- * Drena as mídias `pendente` do histórico, uma execução do cron: no máximo `lote`
- * downloads, as mais novas primeiro, só de organização operante e canal
- * `WORKING`. Para na primeira falha de transporte do canal (WAHA fora do ar) sem
- * gastar a tentativa de ninguém. Nunca lança por falha do canal; erro do banco sobe.
+ * Drena as mídias `pendente` do histórico, uma execução do cron: no máximo `lote` downloads.
+ *
+ * As linhas vêm de `fn_historico_reservar_midias`, que filtra NO BANCO canal `WORKING` e
+ * empresa `active`, entrega uma mídia de cada canal por vez (um canal parado ou uma empresa
+ * com backfill enorme não deixa as outras sem baixar) e as RESERVA por 5 min com
+ * `for update skip locked` (duas execuções do cron não baixam a mesma mídia).
+ *
+ * Para na primeira falha do CANAL (WAHA fora do ar, 429, 502...), sem gastar a tentativa de
+ * ninguém; a recusa de UMA mídia (404, 500) conta a tentativa dela e a fila segue. Antes de
+ * reservar confere o teto diário. Nunca lança por falha do canal; erro do banco sobe.
  */
 export async function drenarMidiasPendentes(
   admin: SupabaseClient,
   opcoes: OpcoesDaDrenagem,
 ): Promise<ResultadoDaDrenagem> {
-  const lote = opcoes.lote ?? loteDeMidiasDoAmbiente();
+  let lote = opcoes.lote ?? loteDeMidiasDoAmbiente();
   if (lote <= 0) return { ...VAZIA, parou: "desligada" };
   // Sem canal configurado não há de onde baixar: a marca fica e a drenagem espera.
   const canal = opcoes.canal === undefined ? getWahaClient() : opcoes.canal;
@@ -370,84 +449,37 @@ export async function drenarMidiasPendentes(
     opcoes.prazo !== undefined && opcoes.prazo - relogio() < MARGEM_PARA_CHAMADA_MS;
   const r: ResultadoDaDrenagem = { ...VAZIA };
 
-  // Lê mais que o lote: linha de canal parado ou de empresa suspensa é pulada em memória.
-  const { data, error } = await admin
-    .from("messages")
-    .select(
-      "id, organization_id, conversation_id, channel_session_id, contact_id, external_id, direction, metadata",
-    )
-    .eq("metadata->>media_status", "pendente")
-    .eq("metadata->>historico_importado", "true")
-    .order("sent_at", { ascending: false })
-    .limit(lote * 5);
-  if (error) throw new Error(`historico_midia_leitura: ${mensagemDeErro(error)}`);
-  const lidas = (data ?? []) as PendenteLida[];
-  if (lidas.length === 0) return r;
-
-  const idsDe = (campo: "organization_id" | "channel_session_id" | "contact_id") => [
-    ...new Set(lidas.map((l) => l[campo]).filter((v): v is string => typeof v === "string")),
-  ];
-
-  const [orgs, sessoes] = await Promise.all([
-    admin.from("organizations").select("id, status").in("id", idsDe("organization_id")),
-    admin
-      .from("channel_sessions")
-      .select("id, organization_id, waha_session_name, status")
-      .in("id", idsDe("channel_session_id")),
-  ]);
-  if (orgs.error) throw new Error(`historico_midia_orgs: ${mensagemDeErro(orgs.error)}`);
-  if (sessoes.error) throw new Error(`historico_midia_sessoes: ${mensagemDeErro(sessoes.error)}`);
-  const operantes = new Set(
-    ((orgs.data ?? []) as Array<{ id: string; status: string | null }>)
-      .filter((o) => o.status === STATUS_OPERANTE)
-      .map((o) => o.id),
-  );
-  const nomeDaSessao = new Map(
-    (
-      (sessoes.data ?? []) as Array<{
-        id: string;
-        organization_id: string;
-        waha_session_name: string | null;
-        status: string | null;
-      }>
-    )
-      .filter((s) => s.status === "WORKING" && s.waha_session_name)
-      .map((s) => [`${s.organization_id}:${s.id}`, s.waha_session_name as string]),
-  );
-  const alvos = lidas
-    .filter(
-      (l) =>
-        operantes.has(l.organization_id) &&
-        l.channel_session_id &&
-        nomeDaSessao.has(`${l.organization_id}:${l.channel_session_id}`),
-    )
-    .slice(0, lote);
-  if (alvos.length === 0) return r;
-
-  // O contato só é lido para quem não tem o chat em lugar nenhum da própria linha.
-  const semChat = alvos.filter(
-    (l) => !l.metadata?.waha_chat_id && !chatIdFromWaMessageId(l.external_id) && l.contact_id,
-  );
-  const contatos = new Map<string, ContatoParaChat>();
-  if (semChat.length > 0) {
-    const { data: cs, error: erroDeContatos } = await admin
-      .from("contacts")
-      .select("id, phone_number, source_metadata")
-      .in("id", [...new Set(semChat.map((l) => l.contact_id as string))]);
-    if (erroDeContatos)
-      throw new Error(`historico_midia_contatos: ${mensagemDeErro(erroDeContatos)}`);
-    for (const c of (cs ?? []) as Array<ContatoParaChat & { id: string }>) contatos.set(c.id, c);
+  const limiteDia = opcoes.limiteDia ?? tetoPorDiaDoAmbiente();
+  if (limiteDia > 0) {
+    const { data: feitas, error: erroDoDia } = await admin.rpc(
+      "fn_historico_midias_do_dia" as never,
+    );
+    if (erroDoDia) throw new Error(`historico_midia_dia: ${mensagemDeErro(erroDoDia)}`);
+    r.pedidos_nas_24h = typeof feitas === "number" ? feitas : 0;
+    if (r.pedidos_nas_24h >= limiteDia) return { ...r, parou: "teto_diario" };
+    lote = Math.min(lote, limiteDia - r.pedidos_nas_24h);
   }
+
+  const { data, error } = await admin.rpc(
+    "fn_historico_reservar_midias" as never,
+    {
+      p_lote: lote,
+      p_reserva_segundos: RESERVA_DA_MIDIA_SEGUNDOS,
+    } as never,
+  );
+  if (error) throw new Error(`historico_midia_reserva: ${mensagemDeErro(error)}`);
+  const reservadas = (data ?? []) as MidiaReservada[];
+  if (reservadas.length === 0) return r;
 
   const porCanal = new Map<
     string,
     { organizationId: string; sessionId: string; baixadas: number; indisponiveis: number }
   >();
-  const somar = (l: PendenteLida, campo: "baixadas" | "indisponiveis") => {
+  const somar = (l: MidiaReservada, campo: "baixadas" | "indisponiveis") => {
     const chave = `${l.organization_id}:${l.channel_session_id}`;
     const atual = porCanal.get(chave) ?? {
       organizationId: l.organization_id,
-      sessionId: l.channel_session_id as string,
+      sessionId: l.channel_session_id,
       baixadas: 0,
       indisponiveis: 0,
     };
@@ -455,32 +487,27 @@ export async function drenarMidiasPendentes(
     porCanal.set(chave, atual);
   };
 
-  r.parou = "fila_vazia";
-  for (const l of alvos) {
-    if (r.chamadas >= lote) {
-      r.parou = "lote";
-      break;
-    }
+  r.parou = reservadas.length >= lote ? "lote" : "fila_vazia";
+  for (const l of reservadas) {
     if (semTempo()) {
+      // O que sobrou fica reservado até a reserva vencer; depois volta à fila sozinho.
       r.parou = "prazo";
       break;
     }
     r.examinadas += 1;
-    const ids = idsNoCanalDaLinha(l, l.contact_id ? contatos.get(l.contact_id) : undefined);
+    const ids = idsNoCanalDaLinha(l, {
+      phone_number: l.phone_number,
+      source_metadata: l.source_metadata,
+    });
     if (!ids) {
       // Sem chat não há como pedir o arquivo, hoje nem depois: não fica na frente da fila.
-      const meta = l.metadata ?? {};
-      await atualizarMensagem(
-        admin,
-        l.organization_id,
-        l.id,
-        {
-          metadata: { ...meta, media_status: "indisponivel" },
-        },
-        true,
-      );
-      r.indisponiveis += 1;
-      somar(l, "indisponiveis");
+      const gravou = await aplicarNaMensagem(admin, l.organization_id, l.id, "pendente", {
+        media_status: "indisponivel",
+      });
+      if (gravou) {
+        r.indisponiveis += 1;
+        somar(l, "indisponiveis");
+      } else r.ja_resolvidas += 1;
       continue;
     }
     r.chamadas += 1;
@@ -488,12 +515,11 @@ export async function drenarMidiasPendentes(
       const v = await resolverUmaMidia(admin, canal, {
         organizationId: l.organization_id,
         conversationId: l.conversation_id,
-        mensagem: { id: l.id, metadata: l.metadata },
-        nomeNoCanal: nomeDaSessao.get(`${l.organization_id}:${l.channel_session_id}`) as string,
+        mensagem: { id: l.id },
+        nomeNoCanal: l.waha_session_name,
         chatId: ids.chatId,
         messageIdNoCanal: ids.messageId,
-        soSePendente: true,
-        contarFalhaDeRede: false,
+        modo: "cron",
       });
       if (v === "baixada") {
         r.baixadas += 1;
@@ -510,8 +536,6 @@ export async function drenarMidiasPendentes(
       break;
     }
   }
-  if (r.parou === "fila_vazia" && r.examinadas >= alvos.length && alvos.length >= lote)
-    r.parou = "lote";
 
   for (const c of porCanal.values()) {
     const { error: erroDaSoma } = await admin.rpc(

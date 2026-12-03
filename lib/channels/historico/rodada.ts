@@ -959,12 +959,11 @@ async function resolverMidias(
     const veredito = await resolverUmaMidia(admin, canal, {
       organizationId: imp.organization_id,
       conversationId,
-      mensagem: { id: linha.id, metadata: meta },
+      mensagem: { id: linha.id },
       nomeNoCanal,
       chatId,
       messageIdNoCanal,
-      // A rodada sempre contou a falha de transporte como tentativa (e a repassa).
-      contarFalhaDeRede: true,
+      modo: "rodada",
     });
     if (veredito === "baixada") ctl.midias.baixadas += 1;
     else if (veredito === "indisponivel") ctl.midias.indisponiveis += 1;

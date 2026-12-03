@@ -60,6 +60,27 @@ function bancoDeMentira() {
       if (fn === "fn_upsert_wa_contact") return Promise.resolve({ data: "ct-1", error: null });
       if (fn === "fn_upsert_wa_conversation_importada") return Promise.resolve({ data: "cv-1", error: null });
       if (fn === "emit_event") return Promise.resolve({ data: null, error: null });
+      // O contrato das funções da 9910: patch guardado pelo estado esperado (só `pendente`).
+      if (fn === "fn_historico_aplicar_midia") {
+        const m = messages.find((x) => x.id === args.p_id);
+        const meta = (m?.metadata ?? {}) as Linha;
+        if (!m || meta.media_status !== args.p_de || meta.historico_importado !== "true") {
+          return Promise.resolve({ data: false, error: null });
+        }
+        m.metadata = { ...meta, ...(args.p_patch as Linha) };
+        if (args.p_limpar_url) m.media_url = null;
+        else if (args.p_media_url) m.media_url = args.p_media_url;
+        return Promise.resolve({ data: true, error: null });
+      }
+      if (fn === "fn_historico_contar_tentativa") {
+        const m = messages.find((x) => x.id === args.p_id);
+        const meta = (m?.metadata ?? {}) as Linha;
+        if (!m || meta.media_status !== "pendente") return Promise.resolve({ data: null, error: null });
+        const chave = args.p_chave as string;
+        const n = ((meta[chave] as number | undefined) ?? 0) + 1;
+        m.metadata = { ...meta, [chave]: n, ...(n >= (args.p_limite as number) ? { media_status: "indisponivel" } : {}) };
+        return Promise.resolve({ data: (m.metadata as Linha).media_status, error: null });
+      }
       return Promise.resolve({ data: null, error: { message: `rpc inesperada: ${fn}` } });
     },
     from(tabela: string) {
@@ -497,7 +518,7 @@ describe("mídia do histórico", () => {
     novaImportacao(db);
     await rodarUmaRodada(db.admin as never, IMP, SEM_TETO);
     expect(new Set(db.rpcs.map((r) => r.fn))).toEqual(
-      new Set(["fn_titular_apagado_a_pedido", "fn_upsert_wa_contact", "fn_upsert_wa_conversation_importada", "emit_event"]),
+      new Set(["fn_titular_apagado_a_pedido", "fn_upsert_wa_contact", "fn_upsert_wa_conversation_importada", "fn_historico_aplicar_midia", "emit_event"]),
     );
     expect(emits(db).map((e) => e.args.p_event_type)).toEqual(["media.persist_requested"]);
     expect(auditEspiao).not.toHaveBeenCalled();
