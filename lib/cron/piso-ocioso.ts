@@ -128,6 +128,11 @@ const TETO_DA_LEITURA_MS = 2_000;
  *   é o que abre uma recuperação; e aviso aberto da queda, que a rota fecha quando o
  *   cliente é respondido. O predicado é mais LARGO que o trabalho (uma queda já
  *   recuperada mantém a rota ligada por 8 dias): o lado seguro, como o do push.
+ *   Mais dois sinais (#87): mídia do histórico `pendente` (o `exists` lê o índice parcial
+ *   `messages_midia_historico_pendente_idx`, quase vazio, da 9909) e organização que ligou
+ *   o backfill de mídia em `settings.historico_midia`. Sem eles, a importação ao parear
+ *   deixaria a mídia pendente numa instalação sem importação `rodando`, e a rota
+ *   que drena dormiria.
  * - `calendar_connections`: só conexão saudável sincroniza; `google_calendar` é
  *   o único valor que o CHECK da coluna aceita. Vale para o SYNC, que filtra
  *   `healthy` na rota.
@@ -235,6 +240,15 @@ select
       select 1 from agent_inbox_items
        where status = 'open'
          and kind in ('recuperacao_da_queda', 'cliente_sem_resposta_na_queda')
+    )
+    or exists (
+      select 1 from messages
+       where (metadata ->> 'media_status') = 'pendente'
+         and (metadata ->> 'historico_importado') = 'true'
+    )
+    or exists (
+      select 1 from organizations
+       where (settings -> 'historico_midia' ->> 'backfill') = 'true'
     )
   ) as historico,
   exists (

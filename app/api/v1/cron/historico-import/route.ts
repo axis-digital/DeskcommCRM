@@ -33,6 +33,14 @@
  * (conferindo o número ao vivo) e fecha os avisos de cliente que já foi
  * respondido. Cada passo tem o seu try/catch; as rodadas seguem mesmo se um falhar.
  *
+ * Depois das rodadas (#87): a MÍDIA do histórico. A importação ao parear grava
+ * imagem e áudio `pendente` (migration 9909) e nenhuma rodada passa por elas; este
+ * passo as drena em lote pequeno (`HISTORICO_MIDIA_LOTE`, 10 por minuto) com o
+ * tempo que sobrou do prazo, e antes marca, nas organizações que ligaram o
+ * backfill, um lote do que foi importado antes da 9909. Regra e limites em
+ * `lib/channels/historico/midia.ts`. O passo não audita: baixar arquivo que já
+ * estava no acervo não é ação de ninguém, e o que não tem efeito não deixa linha.
+ *
  * Auth: Bearer INTERNAL_SECRET (fail-closed), igual aos demais crons.
  */
 import { randomUUID } from "node:crypto";
@@ -48,7 +56,9 @@ import {
   organizacoesOperantes,
   prepararRecuperacoesAguardando,
 } from "@/lib/channels/historico/quedas";
+import { drenarMidiasPendentes, prepararBackfillDeMidia } from "@/lib/channels/historico/midia";
 import { rodarUmaRodada, TETO_PADRAO } from "@/lib/channels/historico/rodada";
+import { getWahaClient } from "@/lib/waha/client";
 import { recursoOcioso } from "@/lib/cron/piso-ocioso";
 import { logger } from "@/lib/logger";
 import { STATUS_OPERANTE, ehOperante, statusDaOrgEmbutida } from "@/lib/organizacao/operante";
@@ -95,6 +105,8 @@ const PASSOS_DEPOIS_DO_PORTAO = [
   "let falhas",
   "const status",
   "for (l of linhas)",
+  "const midia",
+  "expr await passo(...)",
   "return",
 ] as const;
 void PASSOS_DEPOIS_DO_PORTAO;
@@ -232,7 +244,17 @@ async function handle(req: NextRequest): Promise<Response> {
     }
   }
 
-  return ok({ encontradas: linhas.length, rodadas, puladas, falhas, status, recuperacoes }, { requestId });
+  // A mídia do histórico: o backfill marca, a drenagem baixa. Cada um com o seu
+  // try/catch: um que falha não derruba a resposta das rodadas que já andaram.
+  const midia = { marcadas: 0, drenagem: null as Awaited<ReturnType<typeof drenarMidiasPendentes>> | null };
+  await passo("mídia do histórico", async () => {
+    midia.marcadas = (await prepararBackfillDeMidia(admin)).marcadas;
+    // Sem WAHA configurado não há de onde baixar: a marca fica e a drenagem espera.
+    const canal = getWahaClient();
+    if (canal) midia.drenagem = await drenarMidiasPendentes(admin, { canal, prazo });
+  });
+
+  return ok({ encontradas: linhas.length, rodadas, puladas, falhas, status, recuperacoes, midia }, { requestId });
 }
 
 export const GET = handle;

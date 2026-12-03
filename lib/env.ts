@@ -231,6 +231,11 @@ const schema = z.object({
   WAHA_MEDIA_BASE_URL: z.string().optional().default(""),
   // Dias de histórico importados ao parear um número (lib/waha/historico.ts). 0 = desligado.
   WAHA_HISTORY_IMPORT_DAYS: z.string().optional().default("0"),
+  // Mídia (imagem e áudio) do histórico importado, baixada pelo cron `historico-import` (#87).
+  // Downloads por minuto; 0 desliga a drenagem. Vazio = 10.
+  HISTORICO_MIDIA_LOTE: z.string().optional().default(""),
+  // Maior janela (dias) que uma organização pode pedir no backfill de mídia. Vazio = 90.
+  HISTORICO_MIDIA_BACKFILL_MAX_DIAS: z.string().optional().default(""),
 
   // ─── Chamada de voz WhatsApp (WaCalls, spec 18) ───
   //

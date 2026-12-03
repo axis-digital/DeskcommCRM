@@ -221,6 +221,22 @@ async function lerHistorico(
       previaAnalise = lida.previa;
     }
   }
+  // Mídia do histórico (#87): quantas ainda esperam o cron baixar. Baixadas e
+  // indisponíveis vêm da própria importação (a rodada e o cron somam nela).
+  // Falha aqui não derruba o resumo: é uma contagem, não o estado da importação.
+  const { count: pendentes, error: erroDasPendentes } = await db
+    .from("messages")
+    .select("id", { count: "exact", head: true })
+    .eq("organization_id", organizationId)
+    .eq("channel_session_id", id)
+    .eq("metadata->>media_status", "pendente")
+    .eq("metadata->>historico_importado", "true");
+  const importacao = data as { midias_baixadas?: number | null; midias_indisponiveis?: number | null } | null;
+  const midias = {
+    pendentes: erroDasPendentes ? null : (pendentes ?? 0),
+    baixadas: importacao?.midias_baixadas ?? 0,
+    indisponiveis: importacao?.midias_indisponiveis ?? 0,
+  };
   return ok(
     {
       guardar_historico: sessao.guardarHistorico,
@@ -228,6 +244,7 @@ async function lerHistorico(
       recuperacao_da_queda: daQueda ?? null,
       analise,
       previa_analise: previaAnalise,
+      midias,
     },
     { requestId },
   );

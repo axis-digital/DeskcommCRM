@@ -28,6 +28,8 @@ const previaOk = { conversas: 4, mensagens: 120, audios: 7, imagens: 9, desde: "
 
 type Linha = Record<string, unknown>;
 let tabela: Linha[] = [];
+let pendentesDaFila = 0;
+const filtrosDaContagem: Record<string, unknown> = {};
 let seq = 0;
 const escritas: Array<{ op: string; payload: Linha; filtros: Record<string, unknown> }> = [];
 // A prévia da rodada de análise (migration 9350) e o resumo dos jobs. O
@@ -110,6 +112,8 @@ beforeEach(() => {
   vi.clearAllMocks();
   tabela = [];
   seq = 0;
+  pendentesDaFila = 0;
+  for (const k of Object.keys(filtrosDaContagem)) delete filtrosDaContagem[k];
   escritas.length = 0;
   previaDaAnalise = { ...PREVIA_DA_ANALISE };
   resumoDaAnalise = { ...RESUMO_DA_ANALISE };
@@ -123,6 +127,14 @@ beforeEach(() => {
   vi.mocked(createAdminClient).mockReturnValue({
     rpc,
     from: (t: string) => {
+      if (t === "messages") {
+        // Só a contagem das mídias pendentes (#87): `select(..., {count, head}).eq(...)...`.
+        const contagem: Record<string, unknown> = {
+          eq: (k: string, v: unknown) => { filtrosDaContagem[k] = v; return contagem; },
+          then: (res: (v: unknown) => unknown) => Promise.resolve({ count: pendentesDaFila, error: null }).then(res),
+        };
+        return { select: () => contagem };
+      }
       if (t !== "importacoes_de_historico") throw new Error(`tabela inesperada: ${t}`);
       return { select: () => consulta("select"), insert: (p: Linha) => consulta("insert", p), update: (p: Linha) => consulta("update", p) };
     },
@@ -130,6 +142,28 @@ beforeEach(() => {
 });
 
 describe("importação do histórico: rotas (#999)", () => {
+  it("GET traz o resumo das mídias do histórico: pendentes do canal e baixadas/indisponíveis da importação (#87)", async () => {
+    linha({ status: "concluida", midias_baixadas: 36, midias_indisponiveis: 47 });
+    pendentesDaFila = 12;
+
+    const r = await GET(req({}, "GET"), context());
+
+    expect(r.status).toBe(200);
+    expect((await r.json()).data.midias).toEqual({ pendentes: 12, baixadas: 36, indisponiveis: 47 });
+    // A contagem é do canal e da organização da sessão, nunca de outro.
+    expect(filtrosDaContagem).toMatchObject({
+      organization_id: org,
+      channel_session_id: canal,
+      "metadata->>media_status": "pendente",
+      "metadata->>historico_importado": "true",
+    });
+  });
+
+  it("GET sem importação ainda traz o resumo de mídia zerado", async () => {
+    const r = await GET(req({}, "GET"), context());
+    expect((await r.json()).data.midias).toEqual({ pendentes: 0, baixadas: 0, indisponiveis: 0 });
+  });
+
   it("prévia nova com importação rodando no mesmo número: 409, sem contar nem gravar", async () => {
     linha({ status: "rodando" });
     const r = await POST(req({ acao: "previa", dias: 90 }), context());

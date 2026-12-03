@@ -81,7 +81,8 @@ import {
   type WahaPayload,
 } from "@/lib/waha/ingest";
 import { previaDaMensagem } from "@/lib/messaging/previa-da-mensagem";
-import { MARGEM_PARA_CHAMADA_MS, TETO_DO_DOWNLOAD_MS } from "@/lib/channels/historico/prazo";
+import { MARGEM_PARA_CHAMADA_MS } from "@/lib/channels/historico/prazo";
+import { resolverUmaMidia, type CanalDeMidia } from "@/lib/channels/historico/midia";
 import {
   candidatosDeExternalId,
   identidadeDoChat,
@@ -202,8 +203,6 @@ const PAGINA_DE_MENSAGENS = 100;
  * antiga são pulados sem nova chamada). */
 const PAGINA_DE_CONVERSAS = 50;
 const SEGUNDOS_POR_DIA = 86_400;
-/** Falhas de transporte do canal na mesma mídia antes de marcá-la indisponível. */
-const LIMITE_DE_TENTATIVAS_DE_MIDIA = 3;
 /**
  * Orçamento, em bytes codificados, dos `external_id` de UMA consulta de
  * deduplicação. Uma página de 100 mensagens de chat `@s.whatsapp.net` dá 300
@@ -886,22 +885,17 @@ function comoGravada(n: { linha: LinhaDeMensagemImportada; p: WahaPayload }): Me
   };
 }
 
-/** Cliente do canal, só com o que `resolverMidias` usa. */
-type CanalDeMidia = {
-  baixarMidiaDaMensagem(
-    session: string,
-    chatId: string,
-    messageId: string,
-    opts?: { tetoMs?: number },
-  ): Promise<{ url: string | null; erro: boolean }>;
-};
-
 /**
  * Resolve a mídia (imagem e áudio) das mensagens DESTA página, as recém-gravadas
  * e as que já existiam como `pendente` (página refeita). Devolve `false` quando o
  * teto de chamadas ou o prazo acabou antes de resolver todas, ou quando alguma
  * ficou `pendente` para tentar de novo: quem chama não firma o cursor e a
  * página é refeita. Cada download leva `TETO_DO_DOWNLOAD_MS` no próprio pedido.
+ *
+ * A regra de resolver UMA mídia (veredito, tentativas, `media.persist_requested`)
+ * mora em `lib/channels/historico/midia.ts` e é a mesma que o cron usa para drenar
+ * o que a importação ao parear deixou `pendente` (#87). Aqui fica só o que é da
+ * rodada: achar as linhas desta página, o teto de chamadas e o prazo.
  *
  * Tentativa que não é veredito (sem URL e sem erro, ou tempo esgotado no
  * download) conta `tentativas_midia` e a rodada segue para a próxima mídia; na
@@ -953,20 +947,6 @@ async function resolverMidias(
 
   const linhas = (data ?? []) as Array<{ id: string; external_id: string; metadata: Record<string, unknown> | null }>;
   let restouPendente = false;
-  /** Tentativa sem veredito: conta e, na 3ª, desiste da mídia. */
-  const contarTentativa = async (id: string, meta: Record<string, unknown>) => {
-    const tentativas = (typeof meta.tentativas_midia === "number" ? meta.tentativas_midia : 0) + 1;
-    if (tentativas < LIMITE_DE_TENTATIVAS_DE_MIDIA) {
-      await atualizarMensagem(admin, imp, id, { metadata: { ...meta, tentativas_midia: tentativas } });
-      restouPendente = true;
-      return { tentativas, desistiu: false };
-    }
-    await atualizarMensagem(admin, imp, id, {
-      metadata: { ...meta, tentativas_midia: tentativas, media_status: "indisponivel" },
-    });
-    ctl.midias.indisponiveis += 1;
-    return { tentativas, desistiu: true };
-  };
   for (const linha of linhas) {
     const meta = linha.metadata ?? {};
     // Só o que o importador marcou e ainda ninguém resolveu.
@@ -976,76 +956,19 @@ async function resolverMidias(
 
     if (ctl.noTeto()) return false;
     ctl.contarChamada();
-    let resposta: { url: string | null; erro: boolean };
-    try {
-      resposta = await canal.baixarMidiaDaMensagem(nomeNoCanal, chatId, messageIdNoCanal, {
-        tetoMs: TETO_DO_DOWNLOAD_MS,
-      });
-    } catch (err) {
-      // Limite de 3 tentativas por mensagem: sem ele, uma mídia que o canal
-      // recusa SEMPRE (ex.: 500) derrubaria toda rodada na mesma página, e as
-      // mídias seguintes nunca seriam alcançadas. Tempo esgotado em UM download
-      // não é o canal fora do ar: conta e segue, sem levar a importação a `erro`.
-      // Outro erro de transporte: nas duas primeiras a rodada para em erro
-      // (cursor firme anterior); na terceira desiste e segue.
-      const { desistiu } = await contarTentativa(linha.id, meta);
-      if (!desistiu && !ehTempoEsgotado(err)) throw err;
-      continue;
-    }
-    const { url, erro } = resposta;
-
-    if (!url) {
-      // `erro: true` é "indisponível, não tente de novo". Sem URL e sem erro o
-      // canal não devolveu o arquivo agora (não é veredito): conta tentativa,
-      // fica `pendente` até a 3ª e a página é refeita para tentar de novo.
-      if (erro) {
-        await atualizarMensagem(admin, imp, linha.id, { metadata: { ...meta, media_status: "indisponivel" } });
-        ctl.midias.indisponiveis += 1;
-      } else {
-        await contarTentativa(linha.id, meta);
-      }
-      continue;
-    }
-
-    // `solicitada` (e não `pendente`) para uma página refeita não pedir de novo; o
-    // worker troca por `stored`. Leia-modifique-escreva: `historico_importado` fica.
-    await atualizarMensagem(admin, imp, linha.id, {
-      media_url: url,
-      metadata: { ...meta, media_status: "solicitada" },
+    const veredito = await resolverUmaMidia(admin, canal, {
+      organizationId: imp.organization_id,
+      conversationId,
+      mensagem: { id: linha.id, metadata: meta },
+      nomeNoCanal,
+      chatId,
+      messageIdNoCanal,
+      // A rodada sempre contou a falha de transporte como tentativa (e a repassa).
+      contarFalhaDeRede: true,
     });
-    const { error: erroDoEmit } = await admin.rpc("emit_event" as never, {
-      p_event_type: "media.persist_requested",
-      p_entity_kind: "message",
-      p_entity_id: linha.id,
-      p_payload: { message_id: linha.id, conversation_id: conversationId },
-      p_metadata: { source: "historico_importado" },
-      p_organization_id: imp.organization_id,
-    } as never);
-    if (erroDoEmit) {
-      // Desfaz para a próxima rodada tentar de novo; o pedido não saiu.
-      await atualizarMensagem(admin, imp, linha.id, { media_url: null, metadata: meta });
-      throw new Error(`emit_event: ${mensagemDeErro(erroDoEmit)}`);
-    }
-    ctl.midias.baixadas += 1;
+    if (veredito === "baixada") ctl.midias.baixadas += 1;
+    else if (veredito === "indisponivel") ctl.midias.indisponiveis += 1;
+    else if (veredito === "pendente") restouPendente = true;
   }
   return !restouPendente;
-}
-
-/** O teto de tempo do pedido estourou (o cliente do WAHA diz `waha_timeout`). */
-function ehTempoEsgotado(err: unknown): boolean {
-  return err instanceof Error && err.message.startsWith("waha_timeout");
-}
-
-async function atualizarMensagem(
-  admin: SupabaseClient,
-  imp: Importacao,
-  id: string,
-  patch: Record<string, unknown>,
-): Promise<void> {
-  const { error } = await admin
-    .from("messages")
-    .update(patch as never)
-    .eq("id", id)
-    .eq("organization_id", imp.organization_id);
-  if (error) throw new Error(`messages_update_midia: ${mensagemDeErro(error)}`);
 }
