@@ -55,10 +55,13 @@ function linha(over: Linha = {}): Linha {
 }
 
 async function importar(linhas: Linha[], org = ORG, sessao = SESSAO) {
-  const { rows } = await pool.query<{ r: { inseridas: number; duplicadas: number; ignoradas: number } }>(
-    "select public.fn_importar_historico_wa($1, $2, $3::jsonb) as r",
-    [org, sessao, JSON.stringify(linhas)],
-  );
+  const { rows } = await pool.query<{
+    r: { inseridas: number; duplicadas: number; ignoradas: number };
+  }>("select public.fn_importar_historico_wa($1, $2, $3::jsonb) as r", [
+    org,
+    sessao,
+    JSON.stringify(linhas),
+  ]);
   return rows[0]!.r;
 }
 
@@ -75,7 +78,8 @@ const eventosQueAcordam = (org = ORG) =>
         and (event_type like 'message.%' or event_type like 'media.%' or event_type like 'conversation.%')`,
     [org],
   );
-const demandas = (org = ORG) => contar("select count(*)::int n from demandas where organization_id = $1", [org]);
+const demandas = (org = ORG) =>
+  contar("select count(*)::int n from demandas where organization_id = $1", [org]);
 
 async function metadataDe(externalId: string, org = ORG): Promise<Linha> {
   const { rows } = await pool.query<{ metadata: Linha }>(
@@ -117,9 +121,29 @@ afterAll(async () => {
 describe("fn_importar_historico_wa — mapeamento da mídia (9909)", () => {
   it("imagem e áudio nascem pendente, com as duas marcas e o chat; o resto não ganha media_status", async () => {
     const r = await importar([
-      linha({ external_id: "false_5531909090001@c.us_9IMG1", type: "image", media_mime: "image/jpeg", body: null, preview: "[image]" }),
-      linha({ external_id: "9AUD1", direction: "outbound", type: "audio", media_mime: "audio/ogg", body: null, preview: "[audio]", notify: null }),
-      linha({ external_id: "false_5531909090001@c.us_9VID1", type: "video", media_mime: "video/mp4", body: null, preview: "[video]" }),
+      linha({
+        external_id: "false_5531909090001@c.us_9IMG1",
+        type: "image",
+        media_mime: "image/jpeg",
+        body: null,
+        preview: "[image]",
+      }),
+      linha({
+        external_id: "9AUD1",
+        direction: "outbound",
+        type: "audio",
+        media_mime: "audio/ogg",
+        body: null,
+        preview: "[audio]",
+        notify: null,
+      }),
+      linha({
+        external_id: "false_5531909090001@c.us_9VID1",
+        type: "video",
+        media_mime: "video/mp4",
+        body: null,
+        preview: "[video]",
+      }),
       linha({ external_id: "false_5531909090001@c.us_9TXT1", type: "text" }),
       linha({ external_id: "false_5531909090001@c.us_9NUL1", type: null }),
     ]);
@@ -134,8 +158,16 @@ describe("fn_importar_historico_wa — mapeamento da mídia (9909)", () => {
       fromMe: false,
     });
     const aud = await metadataDe("9AUD1");
-    expect(aud).toMatchObject({ historico_importado: "true", media_status: "pendente", fromMe: true });
-    for (const id of ["false_5531909090001@c.us_9VID1", "false_5531909090001@c.us_9TXT1", "false_5531909090001@c.us_9NUL1"]) {
+    expect(aud).toMatchObject({
+      historico_importado: "true",
+      media_status: "pendente",
+      fromMe: true,
+    });
+    for (const id of [
+      "false_5531909090001@c.us_9VID1",
+      "false_5531909090001@c.us_9TXT1",
+      "false_5531909090001@c.us_9NUL1",
+    ]) {
       const m = await metadataDe(id);
       expect(m, id).toMatchObject({ importada_do_historico: true });
       expect(m, id).not.toHaveProperty("media_status");
@@ -147,8 +179,22 @@ describe("fn_importar_historico_wa — mapeamento da mídia (9909)", () => {
     const [ev0, dem0] = [await eventosQueAcordam(), await demandas()];
 
     await importar([
-      linha({ external_id: "false_5531909090001@c.us_9IMG2", type: "image", media_mime: "image/jpeg", body: null, preview: "[image]", sent_at: "2026-11-21T10:00:00Z" }),
-      linha({ external_id: "false_5531909090001@c.us_9AUD2", type: "audio", media_mime: "audio/ogg", body: null, preview: "[audio]", sent_at: "2026-11-21T10:01:00Z" }),
+      linha({
+        external_id: "false_5531909090001@c.us_9IMG2",
+        type: "image",
+        media_mime: "image/jpeg",
+        body: null,
+        preview: "[image]",
+        sent_at: "2026-11-21T10:00:00Z",
+      }),
+      linha({
+        external_id: "false_5531909090001@c.us_9AUD2",
+        type: "audio",
+        media_mime: "audio/ogg",
+        body: null,
+        preview: "[audio]",
+        sent_at: "2026-11-21T10:01:00Z",
+      }),
     ]);
 
     expect(await eventosQueAcordam(), "evento emitido ao importar mídia").toBe(ev0);
@@ -164,16 +210,27 @@ describe("fn_importar_historico_wa — mapeamento da mídia (9909)", () => {
 
   it("reimportar a mesma mídia não duplica nem regride a marca", async () => {
     const r = await importar([
-      linha({ external_id: "false_5531909090001@c.us_9IMG1", type: "image", media_mime: "image/jpeg", body: null, preview: "[image]" }),
+      linha({
+        external_id: "false_5531909090001@c.us_9IMG1",
+        type: "image",
+        media_mime: "image/jpeg",
+        body: null,
+        preview: "[image]",
+      }),
     ]);
     expect(r).toEqual({ inseridas: 0, duplicadas: 1, ignoradas: 0 });
-    expect(await metadataDe("false_5531909090001@c.us_9IMG1")).toMatchObject({ media_status: "pendente" });
+    expect(await metadataDe("false_5531909090001@c.us_9IMG1")).toMatchObject({
+      media_status: "pendente",
+    });
   });
 });
 
 describe("fn_historico_marcar_midias_pendentes — backfill do que já estava gravado", () => {
   /** Uma linha ANTIGA: sem as marcas que a 9909 passou a gravar. */
-  async function legada(externalId: string, over: { type?: string; sentAt: string; org?: string; sessao?: string; chat?: string }) {
+  async function legada(
+    externalId: string,
+    over: { type?: string; sentAt: string; org?: string; sessao?: string; chat?: string },
+  ) {
     const org = over.org ?? ORG;
     const sessao = over.sessao ?? SESSAO;
     await importar(
@@ -227,12 +284,23 @@ describe("fn_historico_marcar_midias_pendentes — backfill do que já estava gr
 
     expect(await marcar(ORG, "2026-11-01T00:00:00Z", 100)).toBe(2);
 
-    expect(await metadataDe("false_5531909090001@c.us_L1")).toMatchObject({ historico_importado: "true", media_status: "pendente" });
-    expect(await metadataDe("false_5531909090001@c.us_L2")).toMatchObject({ historico_importado: "true", media_status: "pendente" });
+    expect(await metadataDe("false_5531909090001@c.us_L1")).toMatchObject({
+      historico_importado: "true",
+      media_status: "pendente",
+    });
+    expect(await metadataDe("false_5531909090001@c.us_L2")).toMatchObject({
+      historico_importado: "true",
+      media_status: "pendente",
+    });
     for (const id of ["L3", "L4", "L5"]) {
-      expect(await metadataDe(`false_5531909090001@c.us_${id}`), id).not.toHaveProperty("media_status");
+      expect(await metadataDe(`false_5531909090001@c.us_${id}`), id).not.toHaveProperty(
+        "media_status",
+      );
     }
-    expect(await metadataDe("false_5531909090002@c.us_L6", OUTRA_ORG), "outra organização").not.toHaveProperty("media_status");
+    expect(
+      await metadataDe("false_5531909090002@c.us_L6", OUTRA_ORG),
+      "outra organização",
+    ).not.toHaveProperty("media_status");
     // Marcar não acorda ninguém.
     expect(await eventosQueAcordam(), "evento emitido pelo backfill").toBe(ev0);
     expect(await demandas(), "demanda aberta pelo backfill").toBe(dem0);
@@ -246,8 +314,12 @@ describe("fn_historico_marcar_midias_pendentes — backfill do que já estava gr
     await legada("false_5531909090001@c.us_T3", { sentAt: "2026-11-28T10:00:00Z" });
 
     expect(await marcar(ORG, "2026-11-01T00:00:00Z", 2)).toBe(2);
-    expect(await metadataDe("false_5531909090001@c.us_T3")).toMatchObject({ media_status: "pendente" });
-    expect(await metadataDe("false_5531909090001@c.us_T2")).toMatchObject({ media_status: "pendente" });
+    expect(await metadataDe("false_5531909090001@c.us_T3")).toMatchObject({
+      media_status: "pendente",
+    });
+    expect(await metadataDe("false_5531909090001@c.us_T2")).toMatchObject({
+      media_status: "pendente",
+    });
     expect(await metadataDe("false_5531909090001@c.us_T1")).not.toHaveProperty("media_status");
     expect(await marcar(ORG, "2026-11-01T00:00:00Z", 2)).toBe(1);
     expect(await marcar(ORG, "2026-11-01T00:00:00Z", 0), "teto zero").toBe(0);

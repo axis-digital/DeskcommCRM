@@ -85,7 +85,11 @@ export type VereditoDaMidia =
 
 export function mensagemDeErro(err: unknown): string {
   if (err instanceof Error) return err.message;
-  if (err && typeof err === "object" && typeof (err as { message?: unknown }).message === "string") {
+  if (
+    err &&
+    typeof err === "object" &&
+    typeof (err as { message?: unknown }).message === "string"
+  ) {
     return (err as { message: string }).message;
   }
   return String(err);
@@ -172,9 +176,14 @@ export async function resolverUmaMidia(
 
   let resposta: { url: string | null; erro: boolean };
   try {
-    resposta = await canal.baixarMidiaDaMensagem(pedido.nomeNoCanal, pedido.chatId, pedido.messageIdNoCanal, {
-      tetoMs: TETO_DO_DOWNLOAD_MS,
-    });
+    resposta = await canal.baixarMidiaDaMensagem(
+      pedido.nomeNoCanal,
+      pedido.chatId,
+      pedido.messageIdNoCanal,
+      {
+        tetoMs: TETO_DO_DOWNLOAD_MS,
+      },
+    );
   } catch (err) {
     // Limite de 3 tentativas por mensagem: sem ele, uma mídia que o canal recusa
     // SEMPRE (ex.: 500) travaria a frente da fila. Tempo esgotado em UM download
@@ -214,17 +223,23 @@ export async function resolverUmaMidia(
     soSePendente,
   );
   if (!gravou) return "ja_resolvida";
-  const { error: erroDoEmit } = await admin.rpc("emit_event" as never, {
-    p_event_type: "media.persist_requested",
-    p_entity_kind: "message",
-    p_entity_id: mensagem.id,
-    p_payload: { message_id: mensagem.id, conversation_id: pedido.conversationId },
-    p_metadata: { source: "historico_importado" },
-    p_organization_id: organizationId,
-  } as never);
+  const { error: erroDoEmit } = await admin.rpc(
+    "emit_event" as never,
+    {
+      p_event_type: "media.persist_requested",
+      p_entity_kind: "message",
+      p_entity_id: mensagem.id,
+      p_payload: { message_id: mensagem.id, conversation_id: pedido.conversationId },
+      p_metadata: { source: "historico_importado" },
+      p_organization_id: organizationId,
+    } as never,
+  );
   if (erroDoEmit) {
     // Desfaz para a próxima tentativa; o pedido não saiu.
-    await atualizarMensagem(admin, organizationId, mensagem.id, { media_url: null, metadata: meta });
+    await atualizarMensagem(admin, organizationId, mensagem.id, {
+      media_url: null,
+      metadata: meta,
+    });
     throw new Error(`emit_event: ${mensagemDeErro(erroDoEmit)}`);
   }
   return "baixada";
@@ -270,7 +285,10 @@ export function idsNoCanalDaLinha(
   if (linha.direction === "inbound" && composto && chatDoId) {
     return { chatId, messageId: linha.external_id };
   }
-  return { chatId, messageId: `${linha.direction === "outbound" ? "true" : "false"}_${chatId}_${bare}` };
+  return {
+    chatId,
+    messageId: `${linha.direction === "outbound" ? "true" : "false"}_${chatId}_${bare}`,
+  };
 }
 
 // ─── Drenagem pelo cron ─────────────────────────────────────────────────────
@@ -284,7 +302,9 @@ export function loteDeMidiasDoAmbiente(valor = process.env.HISTORICO_MIDIA_LOTE)
 }
 
 /** `HISTORICO_MIDIA_BACKFILL_MAX_DIAS`: o teto da janela que uma organização pode escolher. */
-export function maximoDoBackfillDoAmbiente(valor = process.env.HISTORICO_MIDIA_BACKFILL_MAX_DIAS): number {
+export function maximoDoBackfillDoAmbiente(
+  valor = process.env.HISTORICO_MIDIA_BACKFILL_MAX_DIAS,
+): number {
   const n = Number(valor);
   if (valor === undefined || !Number.isInteger(n) || n < 1) return MAXIMO_PADRAO_DO_BACKFILL_DIAS;
   return Math.min(n, 3650);
@@ -346,13 +366,16 @@ export async function drenarMidiasPendentes(
   const canal = opcoes.canal === undefined ? getWahaClient() : opcoes.canal;
   if (!canal) return { ...VAZIA, parou: "sem_canal" };
   const relogio = opcoes.relogio ?? Date.now;
-  const semTempo = () => opcoes.prazo !== undefined && opcoes.prazo - relogio() < MARGEM_PARA_CHAMADA_MS;
+  const semTempo = () =>
+    opcoes.prazo !== undefined && opcoes.prazo - relogio() < MARGEM_PARA_CHAMADA_MS;
   const r: ResultadoDaDrenagem = { ...VAZIA };
 
   // Lê mais que o lote: linha de canal parado ou de empresa suspensa é pulada em memória.
   const { data, error } = await admin
     .from("messages")
-    .select("id, organization_id, conversation_id, channel_session_id, contact_id, external_id, direction, metadata")
+    .select(
+      "id, organization_id, conversation_id, channel_session_id, contact_id, external_id, direction, metadata",
+    )
     .eq("metadata->>media_status", "pendente")
     .eq("metadata->>historico_importado", "true")
     .order("sent_at", { ascending: false })
@@ -361,8 +384,9 @@ export async function drenarMidiasPendentes(
   const lidas = (data ?? []) as PendenteLida[];
   if (lidas.length === 0) return r;
 
-  const idsDe = (campo: "organization_id" | "channel_session_id" | "contact_id") =>
-    [...new Set(lidas.map((l) => l[campo]).filter((v): v is string => typeof v === "string"))];
+  const idsDe = (campo: "organization_id" | "channel_session_id" | "contact_id") => [
+    ...new Set(lidas.map((l) => l[campo]).filter((v): v is string => typeof v === "string")),
+  ];
 
   const [orgs, sessoes] = await Promise.all([
     admin.from("organizations").select("id, status").in("id", idsDe("organization_id")),
@@ -379,12 +403,24 @@ export async function drenarMidiasPendentes(
       .map((o) => o.id),
   );
   const nomeDaSessao = new Map(
-    ((sessoes.data ?? []) as Array<{ id: string; organization_id: string; waha_session_name: string | null; status: string | null }>)
+    (
+      (sessoes.data ?? []) as Array<{
+        id: string;
+        organization_id: string;
+        waha_session_name: string | null;
+        status: string | null;
+      }>
+    )
       .filter((s) => s.status === "WORKING" && s.waha_session_name)
       .map((s) => [`${s.organization_id}:${s.id}`, s.waha_session_name as string]),
   );
   const alvos = lidas
-    .filter((l) => operantes.has(l.organization_id) && l.channel_session_id && nomeDaSessao.has(`${l.organization_id}:${l.channel_session_id}`))
+    .filter(
+      (l) =>
+        operantes.has(l.organization_id) &&
+        l.channel_session_id &&
+        nomeDaSessao.has(`${l.organization_id}:${l.channel_session_id}`),
+    )
     .slice(0, lote);
   if (alvos.length === 0) return r;
 
@@ -398,11 +434,15 @@ export async function drenarMidiasPendentes(
       .from("contacts")
       .select("id, phone_number, source_metadata")
       .in("id", [...new Set(semChat.map((l) => l.contact_id as string))]);
-    if (erroDeContatos) throw new Error(`historico_midia_contatos: ${mensagemDeErro(erroDeContatos)}`);
+    if (erroDeContatos)
+      throw new Error(`historico_midia_contatos: ${mensagemDeErro(erroDeContatos)}`);
     for (const c of (cs ?? []) as Array<ContatoParaChat & { id: string }>) contatos.set(c.id, c);
   }
 
-  const porCanal = new Map<string, { organizationId: string; sessionId: string; baixadas: number; indisponiveis: number }>();
+  const porCanal = new Map<
+    string,
+    { organizationId: string; sessionId: string; baixadas: number; indisponiveis: number }
+  >();
   const somar = (l: PendenteLida, campo: "baixadas" | "indisponiveis") => {
     const chave = `${l.organization_id}:${l.channel_session_id}`;
     const atual = porCanal.get(chave) ?? {
@@ -430,9 +470,15 @@ export async function drenarMidiasPendentes(
     if (!ids) {
       // Sem chat não há como pedir o arquivo, hoje nem depois: não fica na frente da fila.
       const meta = l.metadata ?? {};
-      await atualizarMensagem(admin, l.organization_id, l.id, {
-        metadata: { ...meta, media_status: "indisponivel" },
-      }, true);
+      await atualizarMensagem(
+        admin,
+        l.organization_id,
+        l.id,
+        {
+          metadata: { ...meta, media_status: "indisponivel" },
+        },
+        true,
+      );
       r.indisponiveis += 1;
       somar(l, "indisponiveis");
       continue;
@@ -464,17 +510,23 @@ export async function drenarMidiasPendentes(
       break;
     }
   }
-  if (r.parou === "fila_vazia" && r.examinadas >= alvos.length && alvos.length >= lote) r.parou = "lote";
+  if (r.parou === "fila_vazia" && r.examinadas >= alvos.length && alvos.length >= lote)
+    r.parou = "lote";
 
   for (const c of porCanal.values()) {
-    const { error: erroDaSoma } = await admin.rpc("fn_historico_somar_midias" as never, {
-      p_org: c.organizationId,
-      p_session: c.sessionId,
-      p_baixadas: c.baixadas,
-      p_indisponiveis: c.indisponiveis,
-    } as never);
+    const { error: erroDaSoma } = await admin.rpc(
+      "fn_historico_somar_midias" as never,
+      {
+        p_org: c.organizationId,
+        p_session: c.sessionId,
+        p_baixadas: c.baixadas,
+        p_indisponiveis: c.indisponiveis,
+      } as never,
+    );
     if (erroDaSoma) {
-      logger.warn("[historico-midia] soma das métricas falhou", { detail: mensagemDeErro(erroDaSoma) });
+      logger.warn("[historico-midia] soma das métricas falhou", {
+        detail: mensagemDeErro(erroDaSoma),
+      });
     }
   }
   return r;
@@ -497,7 +549,10 @@ export function configDoBackfill(
       ? (settings as Record<string, unknown>).historico_midia
       : undefined;
   const cfg = bruto && typeof bruto === "object" ? (bruto as Record<string, unknown>) : {};
-  const pedida = typeof cfg.janela_dias === "number" && Number.isInteger(cfg.janela_dias) ? cfg.janela_dias : JANELA_PADRAO_DO_BACKFILL_DIAS;
+  const pedida =
+    typeof cfg.janela_dias === "number" && Number.isInteger(cfg.janela_dias)
+      ? cfg.janela_dias
+      : JANELA_PADRAO_DO_BACKFILL_DIAS;
   return {
     ligado: cfg.backfill === true,
     janelaDias: Math.max(1, Math.min(pedida, maximoDias)),
@@ -543,11 +598,14 @@ export async function prepararBackfillDeMidia(
     if (erroDaFila) throw new Error(`historico_midia_fila: ${mensagemDeErro(erroDaFila)}`);
     if ((count ?? 0) >= FILA_CURTA) continue;
     const desde = new Date(agora.getTime() - cfg.janelaDias * 86_400_000).toISOString();
-    const { data: marcadas, error: erroDaMarca } = await admin.rpc("fn_historico_marcar_midias_pendentes" as never, {
-      p_org: org.id,
-      p_desde: desde,
-      p_limite: teto,
-    } as never);
+    const { data: marcadas, error: erroDaMarca } = await admin.rpc(
+      "fn_historico_marcar_midias_pendentes" as never,
+      {
+        p_org: org.id,
+        p_desde: desde,
+        p_limite: teto,
+      } as never,
+    );
     if (erroDaMarca) throw new Error(`historico_midia_marcar: ${mensagemDeErro(erroDaMarca)}`);
     r.marcadas += typeof marcadas === "number" ? marcadas : 0;
   }
