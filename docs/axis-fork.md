@@ -38,7 +38,13 @@ nova no upstream). Procure migrations, variáveis novas e mudanças no WAHA.
 ```bash
 scripts/axis-sync-upstream.sh              # fetch, conta atrás/à frente, cria merge/upstream-AAAA-MM-DD
                                            # a partir de origin/main, mescla upstream/main, roda typecheck + test:unit
+scripts/axis-sync-upstream.sh --ref v1.133.0   # mesmo fluxo, mas traz uma tag (release) em vez da main
 ```
+
+Prefira `--ref <tag>`: a `main` da upstream anda dezenas de commits por dia, e a tag é o ponto que
+a upstream de fato publicou. Para reaproveitar as resoluções do sync anterior, treine o rerere com
+o merge dele antes de rodar o script:
+`bash /usr/share/doc/git/contrib/rerere-train.sh <merge-anterior>^..<merge-anterior>`.
 
 O script exige árvore limpa, nunca faz rebase/reset/force e **não** mescla em `main`, não dá push
 de `main` e não faz deploy (a antiga opção `--push-main` foi removida: ela empurrava o upstream para a
