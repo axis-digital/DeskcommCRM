@@ -48,9 +48,10 @@ de escrita de anexo:
 
 Passada a carência, a restrição é a do §5.2 — **banco em somente leitura** e **402** em toda
 requisição —, então o primeiro sintoma tende a ser o de cota de consumo, não um erro de banco cheio.
-E o `/api/v1/health` não separa os dois: `402` e `429` caem em `resposta_inesperada`, o mesmo motivo
-de um proxy devolvendo HTML (`app/api/v1/health/route.ts:78-80`, aplicado em `:238`). O `reason` que
-aponta runbook é só o `projeto_indisponivel` (`:210-216`), que é o ramo de compute do §6.
+O `/api/v1/health` **já separa o 402** desde a #5460: ele sai com
+`causa: "cota_do_plano_estourada"` e `runbook` apontando para ESTE documento (§0.3.1). O `429`
+continua em `resposta_inesperada`, e o `reason` do 402 também — de propósito, porque `reason` é o
+campo antigo que os monitores já vigiam (§0.3.1).
 
 Meça em **Settings → Usage → Database size**. Para saber qual tabela ocupa o espaço, o ranking de §4.
 
@@ -90,6 +91,23 @@ pessoa lê “e-mail ou senha inválidos” com a senha certa.
 50 mil usuários ativos no mês é difícil de alcançar numa instalação de uma empresa: trate esta linha
 como conferência no painel (**Settings → Usage → Auth**), não como primeira suspeita.
 
+### 0.3.1. O que o `/api/v1/health` diz quando a cota estoura
+
+Com o projeto recusando tudo por cota, o check `supabase` do `GET /api/v1/health` passa a sair
+`down` com estes campos (a decisão mora em `lib/net/causa-do-supabase.ts`, `causaDaResposta`):
+
+| campo | valor | por que |
+|---|---|---|
+| `status` | `down` | o health do topo vira `unhealthy` e o HTTP sai `503` |
+| `causa` | `cota_do_plano_estourada` | 402 é decidido SÓ pelo status: a cota não manda corpo que a denuncie |
+| `runbook` | `docs/runbooks/custo-e-cota-do-supabase.md` | é este documento; o ponteiro é campo próprio porque `error` é redigido na rota pública |
+| `reason` | `resposta_inesperada` | **não mudou**: é o que já saía no 402, e é o contrato de quem monitora de fora |
+| `error` | a mensagem de ação | só inteira com `?verbose=1` + segredo interno; diz Settings → Usage, qual cota e "não reinicie" |
+
+**Não reinicie o projeto.** Ao contrário do 522/PGRST002 (§6), aqui o projeto está no ar e
+respondendo — reiniciar não devolve cota, e o ciclo de cobrança não muda por isso. A ação é a da
+tabela do §0: medir em **Settings → Usage**, limpar o que dá (§0.4), ou subir de plano.
+
 ### 0.4. As saídas, em ordem de custo
 
 | ordem | saída | o que resolve | o que não resolve |
@@ -99,11 +117,11 @@ como conferência no painel (**Settings → Usage → Auth**), não como primeir
 | 3 | **Autohospedar** o Supabase | a cota deixa de existir; o custo vira a VPS | só está documentado para instalação **nova** — migração com dados não tem passo a passo |
 
 **1. Limpar — custo zero, e o que exatamente sai.** O cron `data-retention` roda às 04h40
-(`docker/scheduler/entrypoint.sh:184`) e poda as tabelas que crescem sozinhas; o que ele apaga e as
+(`docker/scheduler/entrypoint.sh:187`) e poda as tabelas que crescem sozinhas; o que ele apaga e as
 alavancas (`JOB_QUEUE_RETENTION_DAYS`, `AUDIT_LOG_RETENTION_DAYS`, as de telemetria de IA) estão em
 §4.1 e §4.2. Para o storage há dois crons, e eles trabalham em par:
 
-- `media-retention`, às 05h20 (`docker/scheduler/entrypoint.sh:188`), enfileira o arquivo de mensagem
+- `media-retention`, às 05h20 (`docker/scheduler/entrypoint.sh:191`), enfileira o arquivo de mensagem
   mais velho que `organizations.media_retention_days` — padrão **365** dias, piso **30**
   (`supabase/migrations/20260926200200_0432_poda_de_midia.sql:35`) — e o órfão de conversa apagada;
   a rodada enfileira até 10 mil arquivos (`app/api/v1/cron/media-retention/route.ts:39-41`);

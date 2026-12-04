@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it } from "vitest";
 
 import {
   CHAVES_DE_UTM,
@@ -6,6 +6,7 @@ import {
   estamparOrigemDaPagina,
   extrairOrigemDaPagina,
   montarCodigoDeOrigemDoSite,
+  normalizarUtm,
   TAMANHO_MAXIMO_DO_CODIGO,
 } from "@/lib/leads/origem-do-site";
 
@@ -150,6 +151,69 @@ describe("a estampagem no contato", () => {
     });
   });
 
+  // ─── O `fbc` (#5190) ──────────────────────────────────────────────────────
+  const FBCLID = "IwZXh0bgNhZW0BMABwZG9mA2FkaWQ_aem_sCQGDxQ4J562Tyyhpw7vtg";
+  const metadataGravado = (chamadas: Record<string, unknown>[]) =>
+    chamadas[0]!.p_metadata as Record<string, unknown>;
+
+  it("com `fbclid`, grava o `fbc` com a hora do CLIQUE, não a da mensagem", async () => {
+    const { admin, chamadas } = bancoDeMentira();
+    await estamparOrigemDaPagina(admin, "org-1", "contato-1", {
+      utm: { utm_source: "an", fbclid: FBCLID },
+      capturadaEm: "2026-11-20T12:07:30.000Z",
+      cliqueEm: "2026-11-20T12:00:00.000Z",
+    });
+    expect(metadataGravado(chamadas)).toMatchObject({
+      fbclid: FBCLID,
+      fbc: `fb.1.${Date.parse("2026-11-20T12:00:00.000Z")}.${FBCLID}`,
+      origem_capturada_em: "2026-11-20T12:07:30.000Z",
+    });
+  });
+
+  it("sem clique gravado (código `[dk1:]`), a hora é a da leitura do código", async () => {
+    const { admin, chamadas } = bancoDeMentira();
+    await estamparOrigemDaPagina(admin, "org-1", "contato-1", {
+      utm: { utm_source: "ig", fbclid: FBCLID },
+      capturadaEm: "2026-11-20T12:07:30.000Z",
+    });
+    expect(metadataGravado(chamadas).fbc).toBe(
+      `fb.1.${Date.parse("2026-11-20T12:07:30.000Z")}.${FBCLID}`,
+    );
+  });
+
+  it("`fbclid` de exatamente 200 caracteres pode ser um corte antigo: não ganha `fbc`", async () => {
+    const { admin, chamadas } = bancoDeMentira();
+    await estamparOrigemDaPagina(admin, "org-1", "contato-1", {
+      utm: { utm_source: "ig", fbclid: "a".repeat(200) },
+      capturadaEm: "2026-11-20T12:07:30.000Z",
+      cliqueEm: "2026-11-20T12:00:00.000Z",
+    });
+    expect(metadataGravado(chamadas)).not.toHaveProperty("fbc");
+    expect(metadataGravado(chamadas).fbclid).toHaveLength(200);
+  });
+
+  it("origem deduzida pelo horário não ganha `fbc`: o clique pode ser de outra pessoa", async () => {
+    const { admin, chamadas } = bancoDeMentira();
+    await estamparOrigemDaPagina(
+      admin,
+      "org-1",
+      "contato-1",
+      { utm: { utm_source: "ig", fbclid: FBCLID }, capturadaEm: "2026-11-20T12:07:30.000Z" },
+      { inferencia: { inferidaPor: "horario", sourceAnterior: "whatsapp" } },
+    );
+    expect(metadataGravado(chamadas)).not.toHaveProperty("fbc");
+    expect(metadataGravado(chamadas).origem_inferida_por).toBe("horario");
+  });
+
+  it("sem `fbclid` não há `fbc`", async () => {
+    const { admin, chamadas } = bancoDeMentira();
+    await estamparOrigemDaPagina(admin, "org-1", "contato-1", {
+      utm: { utm_source: "instagram" },
+      capturadaEm: "2026-11-20T12:07:30.000Z",
+    });
+    expect(metadataGravado(chamadas)).not.toHaveProperty("fbc");
+  });
+
   it("sem opções, o padrão é o de sempre: source 'site' e nenhuma marca de via", async () => {
     const { admin, chamadas } = bancoDeMentira();
     await estamparOrigemDaPagina(admin, "org-1", "contato-1", { utm: { utm_source: "ig" }, capturadaEm: null });
@@ -175,10 +239,7 @@ describe("a estampagem no contato", () => {
   it("devolve false e não lança quando o banco recusa", async () => {
     const { admin } = bancoDeMentira({ message: "permission denied" });
     await expect(
-      estamparOrigemDaPagina(admin, "org-1", "contato-1", {
-        utm: { utm_source: "ig" },
-        capturadaEm: null,
-      }),
+      estamparOrigemDaPagina(admin, "org-1", "contato-1", { utm: { utm_source: "ig" }, capturadaEm: null }),
     ).resolves.toBe(false);
   });
 });
@@ -198,35 +259,41 @@ describe("o teto de tamanho do código", () => {
   it("o gerador recusa o que não caberia, em vez de emitir um link que não funciona", () => {
     // As dez chaves no teto de valor, com texto de quatro bytes por caractere.
     // O gerador corta cada valor em 200 unidades UTF-16 antes de montar — cada
-    // 🚀 ocupa duas, então sobram 100 por chave —, e o código fica com 5535
+    // 🚀 ocupa duas, então sobram 100 por chave. O `fbclid` sai inteiro (emoji
+    // não é identificador de clique), e as nove chaves que sobram dão 4986
     // caracteres, muito acima do teto. A página recebe `null` e sabe que não há
     // link — melhor do que um link que a ingestão ignoraria calada.
-    const gigante = Object.fromEntries(CHAVES_DE_UTM.map((chave) => [chave, "🚀".repeat(200)]));
+    const gigante = Object.fromEntries(
+      CHAVES_DE_UTM.map((chave) => [chave, "🚀".repeat(200)]),
+    );
     expect(montarCodigoDeOrigemDoSite(gigante)).toBeNull();
   });
 
-  it("o pior caso plausível CABE: as dez chaves de campanha no teto de valor, mais os ids do GA4 em tamanho real", () => {
-    // 2868 caracteres de base64url só com as dez chaves de campanha, e 2967 com
-    // os dois ids do GA4 em tamanho real (`GA1.1.<10 dígitos>.<10 dígitos>` e a
-    // sessão de 10 dígitos). Os ids do GA4 NÃO são medidos no teto de valor (200):
-    // isso daria 3451 e seria recusado, mas não é o que chega do `_ga`. Se o pior
-    // caso real passasse a ser recusado, a página perderia link de campanha de
-    // verdade, e não de colagem aleatória.
+  it("o pior caso plausível CABE: nove rótulos no teto de valor, o `fbclid` no teto dele e os ids do GA4 em tamanho real", () => {
+    // 3284 caracteres de base64url só com os rótulos e o `fbclid` (512 desde a
+    // #5190), e 3383 com os dois ids do GA4 do fork em tamanho real
+    // (`GA1.1.<10 dígitos>.<10 dígitos>` e a sessão de 10 dígitos). Os ids do
+    // GA4 NÃO são medidos no teto de valor (200): não é o que chega do `_ga`.
+    // Se este caso passasse a ser recusado, a página perderia link de campanha
+    // de verdade, e não de colagem aleatória.
     const campanha = CHAVES_DE_UTM.filter((chave) => !chave.startsWith("ga_"));
     const noLimite = {
-      ...Object.fromEntries(campanha.map((chave) => [chave, "x".repeat(200)])),
+      ...Object.fromEntries(
+        campanha.map((chave) => [chave, "x".repeat(chave === "fbclid" ? 512 : 200)]),
+      ),
       ga_client_id: "GA1.1.1234567890.1234567890",
       ga_session_id: "1234567890",
     };
     const codigo = montarCodigoDeOrigemDoSite(noLimite);
     expect(codigo).not.toBeNull();
+    expect(codigo!.length).toBe(3383 + "[dk1:]".length);
     expect(codigo!.length).toBeLessThanOrEqual(TAMANHO_MAXIMO_DO_CODIGO + 8);
     expect(extrairOrigemDaPagina(codigo)?.utm).toEqual(noLimite);
   });
 
   it("aceita o código no teto exato e ignora um caractere além dele", () => {
-    const noTeto = marcadorCom("x".repeat(2233)); // carga de 3000 caracteres
-    const acima = marcadorCom("x".repeat(2234)); // carga de 3002
+    const noTeto = marcadorCom("x".repeat(2533)); // carga de 3400 caracteres
+    const acima = marcadorCom("x".repeat(2534)); // carga de 3402
     expect(noTeto.length).toBe(TAMANHO_MAXIMO_DO_CODIGO + "[dk1:".length + 1);
     expect(extrairOrigemDaPagina(noTeto)?.utm.utm_source).toHaveLength(200);
     expect(extrairOrigemDaPagina(acima)).toBeNull();
@@ -238,9 +305,49 @@ describe("o teto de tamanho do código", () => {
     // link que nunca vira atribuição.
     const cargaDoParser = (n: number) =>
       Buffer.from(JSON.stringify({ utm_source: "x".repeat(n) }), "utf8").toString("base64url");
-    expect(cargaDoParser(2233)).toHaveLength(TAMANHO_MAXIMO_DO_CODIGO);
-    expect(extrairOrigemDaPagina(marcadorCom("x".repeat(2233)))).not.toBeNull();
-    expect(extrairOrigemDaPagina(marcadorCom("x".repeat(2234)))).toBeNull();
+    expect(cargaDoParser(2533)).toHaveLength(TAMANHO_MAXIMO_DO_CODIGO);
+    expect(extrairOrigemDaPagina(marcadorCom("x".repeat(2533)))).not.toBeNull();
+    expect(extrairOrigemDaPagina(marcadorCom("x".repeat(2534)))).toBeNull();
+  });
+});
+
+/**
+ * O `fbclid` é IDENTIFICADOR DE CLIQUE, não rótulo (#5190). Até aqui ele passava
+ * pelo mesmo corte de 200 dos rótulos de campanha, e os da Meta passam disso: o
+ * que ficava gravado parecia um `fbclid` e não casava com clique nenhum.
+ */
+describe("o fbclid atravessa inteiro, ou não atravessa", () => {
+  const cargaCom = (utm: Record<string, string>) =>
+    `[dk1:${Buffer.from(JSON.stringify(utm), "utf8").toString("base64url")}]`;
+
+  it("um `fbclid` de 260 caracteres chega com os 260", () => {
+    const fbclid = `IwZXh0bgNhZW0_aem_${"A1b2".repeat(60)}xy`;
+    expect(fbclid).toHaveLength(260);
+    expect(extrairOrigemDaPagina(cargaCom({ utm_source: "ig", fbclid }))?.utm.fbclid).toBe(fbclid);
+  });
+
+  it("no teto (512) entra inteiro; com 513 sai, e o resto da origem fica", () => {
+    const noTeto = "a".repeat(512);
+    expect(normalizarUtm({ utm_source: "ig", fbclid: noTeto })).toEqual({
+      utm_source: "ig",
+      fbclid: noTeto,
+    });
+    // Recusado, nunca cortado: 512 caracteres de um `fbclid` de 513 não são o clique.
+    expect(normalizarUtm({ utm_source: "ig", fbclid: `${noTeto}a` })).toEqual({ utm_source: "ig" });
+  });
+
+  it("não mexe na caixa nem no conteúdo do `fbclid`", () => {
+    expect(normalizarUtm({ FBCLID: " IwAR2F4-dbP0l7Mn1_Iaw " }).fbclid).toBe("IwAR2F4-dbP0l7Mn1_Iaw");
+  });
+
+  it("o que não tem cara de identificador não vira `fbclid`", () => {
+    expect(normalizarUtm({ utm_source: "ig", fbclid: "colei um texto aqui" })).toEqual({
+      utm_source: "ig",
+    });
+  });
+
+  it("os rótulos de campanha continuam com o corte de 200", () => {
+    expect(normalizarUtm({ utm_campaign: "x".repeat(513) }).utm_campaign).toHaveLength(200);
   });
 });
 
@@ -282,9 +389,10 @@ describe("o que o texto do cliente NÃO consegue carregar", () => {
   });
 
   it("colagem longa num valor só é cortada no teto do valor, não aceita inteira", () => {
-    const carga = Buffer.from(JSON.stringify({ utm_campaign: "x".repeat(1000) }), "utf8").toString(
-      "base64url",
-    );
+    const carga = Buffer.from(
+      JSON.stringify({ utm_campaign: "x".repeat(1000) }),
+      "utf8",
+    ).toString("base64url");
     expect(extrairOrigemDaPagina(`[dk1:${carga}]`)?.utm.utm_campaign).toHaveLength(200);
   });
 });
@@ -450,9 +558,9 @@ describe("a origem só vale na primeira mensagem do contato", () => {
       },
     ]);
 
-    await expect(ehAPrimeiraMensagemDoContato(admin, "org-a", "contato-1", "msg-1")).resolves.toBe(
-      true,
-    );
+    await expect(
+      ehAPrimeiraMensagemDoContato(admin, "org-a", "contato-1", "msg-1"),
+    ).resolves.toBe(true);
     expect(filtros.organization_id).toBe("org-a");
   });
 });

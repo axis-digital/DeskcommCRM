@@ -28,6 +28,7 @@ git diff --name-only --diff-filter=A <sha7> origin/main -- supabase/migrations |
 | `hostgator-setup-kit/_common.sh`, `install.sh` | `COMPOSE_EXTRA_FILES` (overrides locais acrescentados em todo `docker compose` do kit). |
 | `scripts/axis-sync-upstream.sh` | Sync com o upstream (ver abaixo). |
 | `docs/brand/axis/` | Logo e símbolo oficiais (SVG + PNG prontos para subir em `/admin/marca`). |
+| `components/ai/AgentEditor.tsx` (cabeçalho, 2 linhas de classe) | `flex-wrap` + `min-w-0` para o título e «Descartar»/«Salvar» caberem a 320 px (o spec `guardrails-cabem-na-tela.spec.ts` da upstream v1.133.0 reprova sem isso). **No merge do upstream:** se ela mexer nesse cabeçalho, manter o `flex-wrap`; se ela mesma corrigir, descartar a nossa e remover esta linha. |
 
 ## Receber atualização do upstream
 
@@ -38,7 +39,13 @@ nova no upstream). Procure migrations, variáveis novas e mudanças no WAHA.
 ```bash
 scripts/axis-sync-upstream.sh              # fetch, conta atrás/à frente, cria merge/upstream-AAAA-MM-DD
                                            # a partir de origin/main, mescla upstream/main, roda typecheck + test:unit
+scripts/axis-sync-upstream.sh --ref v1.133.0   # mesmo fluxo, mas traz uma tag (release) em vez da main
 ```
+
+Prefira `--ref <tag>`: a `main` da upstream anda dezenas de commits por dia, e a tag é o ponto que
+a upstream de fato publicou. Para reaproveitar as resoluções do sync anterior, treine o rerere com
+o merge dele antes de rodar o script:
+`bash /usr/share/doc/git/contrib/rerere-train.sh <merge-anterior>^..<merge-anterior>`.
 
 O script exige árvore limpa, nunca faz rebase/reset/force e **não** mescla em `main`, não dá push
 de `main` e não faz deploy (a antiga opção `--push-main` foi removida: ela empurrava o upstream para a
