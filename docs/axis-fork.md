@@ -4,11 +4,13 @@ Branch de produção: `main` do fork (`origin/main`); não existe branch `axis` 
 devolve vazio) e a `main` **não** espelha o upstream. Todo PR é aberto só no fork (`gh pr create -R axis-digital/DeskcommCRM`,
 ver `CLAUDE.md`). Remotes: `origin` = `axis-digital/DeskcommCRM` (fork), `upstream` = `melgarafael/DeskcommCRM`.
 
-**A ponta da `main` não é o que roda em produção.** O que roda é a imagem `:axis` construída no host, e ela
-carrega o commit em `APP_VERSION`. Antes de qualquer sync ou deploy, meça a distância:
+**A ponta da `main` não é o que roda em produção.** O que roda é um artefato do CI (`app`, `worker` e
+`scheduler` do GHCR), fixado **por digest** em `docker-compose.prod-ci.yml` no host, e ele carrega o commit em
+`APP_VERSION` (imagem `:axis` construída no host é exceção de emergência; o procedimento e o registro das
+promoções estão em [`axis-releases.md`](axis-releases.md)). Antes de qualquer sync ou deploy, meça a distância:
 
 ```bash
-docker exec deskcommcrm-app-1 printenv APP_VERSION                  # 1.x.y-axis-<sha7>: o sha é o que vale, o número pode estar defasado
+docker exec deskcommcrm-app-1 printenv APP_VERSION                  # <sha7> (imagem do CI; as antigas :axis davam 1.x.y-axis-<sha7>): o sha é o que vale
 git rev-list --count <sha7>..origin/main                            # commits que o próximo deploy leva
 git diff --name-only --diff-filter=A <sha7> origin/main -- supabase/migrations | wc -l   # migrations novas
 ```
@@ -57,7 +59,7 @@ pnpm test:db                                   # se o upstream trouxe migration 
 git push -u origin merge/upstream-AAAA-MM-DD
 gh pr create -R axis-digital/DeskcommCRM --base main --head merge/upstream-AAAA-MM-DD
 # depois do merge do PR e do "Antes de atualizar a produção" abaixo:
-# rebuild das imagens :axis (app, worker — o scheduler segue a imagem publicada do upstream) e deploy com docker-compose.axis.yml
+# promoção por digest das imagens que o CI publica para a main (app, worker e scheduler): axis-releases.md, "Promover uma release"
 ```
 
 Não há GitHub Action para isso de propósito: o fork herdaria os workflows do upstream.
