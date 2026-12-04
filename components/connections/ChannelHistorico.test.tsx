@@ -150,6 +150,35 @@ describe("ChannelHistorico", () => {
     expect(screen.getByRole("button", { name: "Ver prévia" })).toBeInTheDocument();
   });
 
+  it("mostra as mídias do histórico do canal mesmo SEM importação manual (pendentes, baixadas, indisponíveis)", async () => {
+    get.mockResolvedValue({
+      data: { guardar_historico: true, importacao: null, midias: { pendentes: 120, baixadas: 36, indisponiveis: 47 } },
+    });
+    tela();
+    expect(
+      await screen.findByText("Áudios e imagens do histórico: 120 aguardando, 36 baixados, 47 indisponíveis."),
+    ).toBeInTheDocument();
+  });
+
+  it("número que não deu para ler aparece como `?`, nunca como zero", async () => {
+    get.mockResolvedValue({
+      data: { guardar_historico: true, importacao: null, midias: { pendentes: 5, baixadas: null, indisponiveis: null } },
+    });
+    tela();
+    expect(
+      await screen.findByText("Áudios e imagens do histórico: 5 aguardando, ? baixados, ? indisponíveis."),
+    ).toBeInTheDocument();
+  });
+
+  it("sem trabalho de mídia a linha não aparece", async () => {
+    get.mockResolvedValue({
+      data: { guardar_historico: true, importacao: null, midias: { pendentes: 0, baixadas: 0, indisponiveis: 0 } },
+    });
+    tela();
+    await screen.findByText(/Trazer conversas antigas/);
+    expect(screen.queryByTestId("historico-midias")).toBeNull();
+  });
+
   it("nenhuma frase menciona o transporte", async () => {
     get.mockResolvedValue(resposta(true, { id: "i1", status: "previa", dias: 30, previa }));
     const { container } = tela();

@@ -82,7 +82,12 @@ import {
 } from "@/lib/waha/ingest";
 import { previaDaMensagem } from "@/lib/messaging/previa-da-mensagem";
 import { MARGEM_PARA_CHAMADA_MS } from "@/lib/channels/historico/prazo";
-import { resolverUmaMidia, type CanalDeMidia } from "@/lib/channels/historico/midia";
+import {
+  reservarOrcamentoDeDownloads,
+  resolverUmaMidia,
+  somarMetricasDoCanal,
+  type CanalDeMidia,
+} from "@/lib/channels/historico/midia";
 import {
   candidatosDeExternalId,
   identidadeDoChat,
@@ -947,27 +952,49 @@ async function resolverMidias(
 
   const linhas = (data ?? []) as Array<{ id: string; external_id: string; metadata: Record<string, unknown> | null }>;
   let restouPendente = false;
-  for (const linha of linhas) {
-    const meta = linha.metadata ?? {};
-    // Só o que o importador marcou e ainda ninguém resolveu.
-    if (meta.historico_importado !== "true" || meta.media_status !== "pendente") continue;
-    const messageIdNoCanal = idNoCanal.get(linha.external_id);
-    if (!messageIdNoCanal) continue;
+  // O que ESTA página resolveu entra nas métricas do canal (a tela de conexões mostra por canal,
+  // com ou sem importação manual); soma no fim, mesmo quando a página para no teto.
+  const daPagina = { baixadas: 0, indisponiveis: 0 };
+  try {
+    for (const linha of linhas) {
+      const meta = linha.metadata ?? {};
+      // Só o que o importador marcou e ainda ninguém resolveu.
+      if (meta.historico_importado !== "true" || meta.media_status !== "pendente") continue;
+      const messageIdNoCanal = idNoCanal.get(linha.external_id);
+      if (!messageIdNoCanal) continue;
 
-    if (ctl.noTeto()) return false;
-    ctl.contarChamada();
-    const veredito = await resolverUmaMidia(admin, canal, {
-      organizationId: imp.organization_id,
-      conversationId,
-      mensagem: { id: linha.id },
-      nomeNoCanal,
-      chatId,
-      messageIdNoCanal,
-      modo: "rodada",
-    });
-    if (veredito === "baixada") ctl.midias.baixadas += 1;
-    else if (veredito === "indisponivel") ctl.midias.indisponiveis += 1;
-    else if (veredito === "pendente") restouPendente = true;
+      if (ctl.noTeto()) return false;
+      // O orçamento diário de downloads vale também aqui: 1 chamada reservada ANTES de baixar. Sem
+      // saldo (ou com o freio de disco), a página para como no teto: o cursor não avança e ela é
+      // refeita quando houver orçamento.
+      const orcamento = await reservarOrcamentoDeDownloads(admin, 1);
+      if (orcamento.concedidas < 1) return false;
+      ctl.contarChamada();
+      const veredito = await resolverUmaMidia(admin, canal, {
+        organizationId: imp.organization_id,
+        conversationId,
+        mensagem: { id: linha.id },
+        nomeNoCanal,
+        chatId,
+        messageIdNoCanal,
+        modo: "rodada",
+      });
+      if (veredito === "baixada") {
+        ctl.midias.baixadas += 1;
+        daPagina.baixadas += 1;
+      } else if (veredito === "indisponivel") {
+        ctl.midias.indisponiveis += 1;
+        daPagina.indisponiveis += 1;
+      } else if (veredito === "pendente") restouPendente = true;
+    }
+  } finally {
+    await somarMetricasDoCanal(
+      admin,
+      imp.organization_id,
+      imp.channel_session_id,
+      daPagina.baixadas,
+      daPagina.indisponiveis,
+    );
   }
   return !restouPendente;
 }

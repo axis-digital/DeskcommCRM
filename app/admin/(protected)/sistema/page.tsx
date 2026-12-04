@@ -10,6 +10,8 @@ import { empresasParaMolde, lerMoldeDeIa, resumoDoMoldeNoBanco } from "@/lib/ins
 import { MODULOS_AINDA_NAO_LIGAVEIS, MODULOS_OPCIONAIS_POR_FLAG, modulosLigados, type ModuloOpcional } from "@/lib/instalacao/modulos";
 import { empresasDosModulos, lerModulosDaEmpresa } from "@/lib/instalacao/modulos-por-empresa";
 import type { TipoDeSuspensao } from "@/lib/organizacao/operante";
+import { lerMetricaDoDia, midiaDoHistoricoLigada } from "@/lib/channels/historico/interruptor";
+import { tetoPorDiaDoAmbiente } from "@/lib/channels/historico/midia";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { traduzir } from "@/lib/i18n/dicionario";
 import {
@@ -22,6 +24,7 @@ import { detectarServidor } from "@/lib/recursos-opcionais/estado";
 
 import { FormularioDeComportamento, FormularioDeModulos } from "./_form";
 import { FormularioDeModulosPorEmpresa } from "./_modulos-por-empresa";
+import { FormularioDaMidiaDoHistorico } from "./_midia-do-historico";
 import { FormularioDoMoldeDeIa } from "./_molde-de-ia";
 
 export const metadata = { title: "Recursos opcionais" };
@@ -205,6 +208,12 @@ export default async function Page({
           }
         />
         <FormularioDoMoldeDeIa inicial={moldeAtual} empresas={empresasDoMolde} resumoInicial={resumoDoMolde} />
+        <FormularioDaMidiaDoHistorico
+          inicial={{
+            ligada: await midiaDoHistoricoLigada(createAdminClient()),
+            ...(await lerMetricaDoDia(createAdminClient(), tetoPorDiaDoAmbiente())),
+          }}
+        />
         <ul className="space-y-3">
           {outrasChaves.map((r) => (
             <LinhaDoRecurso

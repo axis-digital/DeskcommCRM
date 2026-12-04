@@ -236,7 +236,7 @@ const schema = z.object({
   HISTORICO_MIDIA_LOTE: z.string().optional().default(""),
   // Maior janela (dias) que uma organização pode pedir no backfill de mídia. Vazio = 90.
   HISTORICO_MIDIA_BACKFILL_MAX_DIAS: z.string().optional().default(""),
-  // Teto de pedidos de mídia do histórico por dia, na instalação. Vazio = 5000; 0 = sem teto.
+  // Teto de CHAMADAS de download de mídia do histórico por dia (UTC), na instalação. Vazio = 5000; 0 = sem teto.
   HISTORICO_MIDIA_MAX_POR_DIA: z.string().optional().default(""),
 
   // ─── Chamada de voz WhatsApp (WaCalls, spec 18) ───

@@ -26,13 +26,22 @@ import {
   maximoDoBackfillDoAmbiente,
   prepararBackfillDeMidia,
   resolverUmaMidia,
+  semFreioDeDisco,
   tetoPorDiaDoAmbiente,
   type CanalDeMidia,
   type ModoDaMidia,
 } from "@/lib/channels/historico/midia";
 
+import { lerMetricaDoDia, midiaDoHistoricoLigada } from "@/lib/channels/historico/interruptor";
+
 type Linha = Record<string, unknown>;
-type Tabela = "messages" | "organizations" | "channel_sessions" | "contacts";
+type Tabela =
+  | "messages"
+  | "organizations"
+  | "channel_sessions"
+  | "contacts"
+  | "platform_settings"
+  | "historico_midia_orcamento";
 
 function valorDe(linha: Linha, coluna: string): unknown {
   let atual: unknown = linha;
@@ -57,46 +66,76 @@ function bancoFalso(seed: Partial<Record<Tabela, Linha[]>>) {
     organizations: [],
     channel_sessions: [],
     contacts: [],
+    // A linha da instalação: `historico_midia_ligada` nula = a instalação não opinou = ligada.
+    platform_settings: [{ id: 1, historico_midia_ligada: null }],
+    historico_midia_orcamento: [],
     ...Object.fromEntries(
       Object.entries(seed).map(([k, v]) => [k, v!.map((l) => structuredClone(l))]),
     ),
   };
   const rpcs: Array<{ fn: string; args: Record<string, unknown> }> = [];
   const respostasDeRpc: Record<string, unknown> = {};
+  /** `fn` ou `fn:<org>` -> erro que a RPC devolve (o banco "caiu" naquele passo). */
+  const falhasDeRpc: Record<string, string> = {};
+  /** tabela -> erro que a leitura devolve (o banco "caiu"). */
+  const falhasDeLeitura: Record<string, string> = {};
   let relogio = Date.parse("2026-12-03T12:00:00Z");
 
   const emPendente = (m: Linha) =>
     meta(m).media_status === "pendente" && meta(m).historico_importado === "true";
 
-  /** O contrato de `fn_historico_reservar_midias` (9910). */
+  /** Último atendimento por canal (`historico_midia_canal.atendida_em`): o cursor do rodízio. */
+  const atendidas = new Map<string, number>();
+  let ordemDeAtendimento = 0;
+  const orcamento = { gasto: 0, tetos: [] as number[] };
+
+  /** O contrato de `fn_historico_reservar_midias` (9911): rodízio por quem esperou mais. */
   function reservar(lote: number, segundos: number) {
-    const sessoes = tabelas.channel_sessions!.filter(
-      (s) =>
-        s.status === "WORKING" &&
-        tabelas.organizations!.some((o) => o.id === s.organization_id && o.status === "active"),
-    );
-    const porSessao = sessoes.map((s) =>
+    const livres = (sessaoId: string, org: unknown) =>
       tabelas
         .messages!.filter(
           (m) =>
-            m.channel_session_id === s.id &&
-            m.organization_id === s.organization_id &&
+            m.channel_session_id === sessaoId &&
+            m.organization_id === org &&
             emPendente(m) &&
             !(
               typeof meta(m).reservada_ate === "string" &&
               Date.parse(meta(m).reservada_ate as string) >= relogio
             ),
         )
-        .sort((a, b) => String(b.sent_at).localeCompare(String(a.sent_at)))
-        .slice(0, lote)
+        .sort((a, b) => String(b.sent_at).localeCompare(String(a.sent_at)));
+    const elegiveis = tabelas
+      .channel_sessions!.filter(
+        (s) =>
+          s.status === "WORKING" &&
+          tabelas.organizations!.some((o) => o.id === s.organization_id && o.status === "active") &&
+          livres(s.id as string, s.organization_id).length > 0,
+      )
+      .sort(
+        (a, b) =>
+          (atendidas.get(a.id as string) ?? -1) - (atendidas.get(b.id as string) ?? -1) ||
+          String(a.id).localeCompare(String(b.id)),
+      )
+      .slice(0, lote);
+    const porSessao = elegiveis.map((s) =>
+      livres(s.id as string, s.organization_id)
+        .slice(0, lote * 4)
         .map((m, rn) => ({ m, rn, s })),
     );
     const escolhidas = porSessao
       .flat()
-      .sort((a, b) => a.rn - b.rn || String(b.m.sent_at).localeCompare(String(a.m.sent_at)))
+      .sort(
+        (a, b) =>
+          a.rn - b.rn ||
+          (atendidas.get(a.s.id as string) ?? -1) - (atendidas.get(b.s.id as string) ?? -1) ||
+          String(b.m.sent_at).localeCompare(String(a.m.sent_at)),
+      )
       .slice(0, lote);
     for (const { m } of escolhidas) {
       meta(m).reservada_ate = new Date(relogio + segundos * 1000).toISOString();
+    }
+    for (const sid of new Set(escolhidas.map((e) => e.s.id as string))) {
+      atendidas.set(sid, ++ordemDeAtendimento);
     }
     return escolhidas.map(({ m, s }) => {
       // O join com `contacts` é por organização (M6).
@@ -128,6 +167,41 @@ function bancoFalso(seed: Partial<Record<Tabela, Linha[]>>) {
   const admin = {
     rpc(fn: string, args: Record<string, unknown> = {}) {
       rpcs.push({ fn, args: structuredClone(args) });
+      const falha = falhasDeRpc[`${fn}:${String(args.p_org)}`] ?? falhasDeRpc[fn];
+      if (falha) return Promise.resolve({ data: null, error: { message: falha } });
+      if (fn === "fn_historico_orcamento_reservar") {
+        const teto = args.p_teto as number;
+        orcamento.tetos.push(teto);
+        const dado =
+          teto > 0
+            ? Math.min(args.p_quantos as number, Math.max(teto - orcamento.gasto, 0))
+            : (args.p_quantos as number);
+        orcamento.gasto += dado;
+        return Promise.resolve({ data: dado, error: null });
+      }
+      if (fn === "fn_historico_orcamento_devolver") {
+        orcamento.gasto = Math.max(orcamento.gasto - (args.p_quantos as number), 0);
+        return Promise.resolve({ data: null, error: null });
+      }
+      // UMA função no banco (9911): `solicitada` + URL + evento na mesma transação, só se `pendente`.
+      if (fn === "fn_historico_solicitar_midia") {
+        const m = tabelas.messages!.find(
+          (x) => x.id === args.p_id && x.organization_id === args.p_org,
+        );
+        if (!m || !emPendente(m)) return Promise.resolve({ data: false, error: null });
+        m.metadata = { ...solta(m), media_status: "solicitada" };
+        m.media_url = args.p_url;
+        rpcs.push({
+          fn: "emit_event",
+          args: {
+            p_event_type: "media.persist_requested",
+            p_entity_id: m.id,
+            p_metadata: { source: "historico_importado" },
+            p_organization_id: m.organization_id,
+          },
+        });
+        return Promise.resolve({ data: true, error: null });
+      }
       if (fn === "fn_historico_reservar_midias") {
         return Promise.resolve({
           data: reservar(args.p_lote as number, args.p_reserva_segundos as number),
@@ -160,9 +234,6 @@ function bancoFalso(seed: Partial<Record<Tabela, Linha[]>>) {
         };
         return Promise.resolve({ data: meta(m).media_status, error: null });
       }
-      if (fn === "fn_historico_midias_do_dia") {
-        return Promise.resolve({ data: respostasDeRpc[fn] ?? 0, error: null });
-      }
       return Promise.resolve({ data: respostasDeRpc[fn] ?? null, error: null });
     },
     from(tabela: string) {
@@ -171,6 +242,12 @@ function bancoFalso(seed: Partial<Record<Tabela, Linha[]>>) {
           const filtros: Array<(l: Linha) => boolean> = [];
           const q = {
             eq: (c: string, v: unknown) => (filtros.push((l) => valorDe(l, c) === v), q),
+            maybeSingle: async () => {
+              if (falhasDeLeitura[tabela])
+                return { data: null, error: { message: falhasDeLeitura[tabela] } };
+              const achada = tabelas[tabela]!.find((l) => filtros.every((f) => f(l)));
+              return { data: achada ? structuredClone(achada) : null, error: null };
+            },
             then: (ok: (v: unknown) => unknown) => {
               const achadas = tabelas[tabela]!.filter((l) => filtros.every((f) => f(l)));
               if (opcoes?.head) {
@@ -191,6 +268,10 @@ function bancoFalso(seed: Partial<Record<Tabela, Linha[]>>) {
     tabelas,
     rpcs,
     respostasDeRpc,
+    falhasDeRpc,
+    falhasDeLeitura,
+    orcamento,
+    atendidas,
     avancar: (ms: number) => {
       relogio += ms;
     },
@@ -289,12 +370,15 @@ describe("idsNoCanalDaLinha", () => {
 describe("classificarFalhaDoCanal", () => {
   it("separa o que é da mensagem, do tempo e do canal", () => {
     expect(classificarFalhaDoCanal(new Error("waha_timeout: x"))).toBe("tempo");
-    for (const m of ["waha_media_404", "waha_media_410", "waha_media_500", "waha_media_422"]) {
+    for (const m of ["waha_media_404", "waha_media_410", "waha_media_422"]) {
       expect(classificarFalhaDoCanal(new Error(m)), m).toBe("mensagem");
     }
+    // Item 7 da 2ª revisão: o 500 do WAHA é genérico, então é falha TRANSITÓRIA do canal, não da mídia.
     for (const m of [
       "waha_media_408",
       "waha_media_429",
+      "waha_media_500",
+      "waha_media_501",
       "waha_media_502",
       "waha_media_503",
       "waha_media_504",
@@ -447,7 +531,7 @@ describe("resolverUmaMidia", () => {
     });
 
     it("no cron o canal fora do ar sobe SEM gastar a tentativa de ninguém", async () => {
-      for (const falha of ["rede", "http503"] as const) {
+      for (const falha of ["rede", "http503", "http500"] as const) {
         const banco = cenario();
         await expect(
           resolverUmaMidia(
@@ -534,24 +618,37 @@ describe("resolverUmaMidia", () => {
       expect(emitidos(banco)).toHaveLength(0);
     });
 
-    it("o rollback do emit só desfaz o que ainda é `solicitada`, e preserva o resto do metadata", async () => {
+    it("pedido atômico: se a função do banco cai, a linha NÃO fica `solicitada` sem evento (não há mais dois passos)", async () => {
       const banco = cenario();
+      banco.falhasDeRpc.fn_historico_solicitar_midia = "event_log fora do ar";
       const { canal } = canalQue({ [idNoCanal("m1")]: { url: "http://waha/m1", erro: false } });
-      const original = (banco.admin as unknown as { rpc: (fn: string, a?: Linha) => unknown }).rpc;
-      (banco.admin as unknown as { rpc: unknown }).rpc = (fn: string, args?: Linha) =>
-        fn === "emit_event"
-          ? Promise.resolve({ data: null, error: { message: "event_log fora do ar" } })
-          : original.call(banco.admin, fn, args);
 
       await expect(resolverUmaMidia(banco.admin, canal, pedido("m1", "rodada"))).rejects.toThrow(
-        /emit_event/,
+        /historico_midia_solicitar/,
       );
+
+      expect(meta(linha(banco)).media_status).toBe("pendente");
       expect(linha(banco).media_url).toBeNull();
-      expect(meta(linha(banco))).toMatchObject({
-        media_status: "pendente",
-        historico_importado: "true",
-        importada_do_historico: true,
-      });
+      expect(emitidos(banco)).toHaveLength(0);
+      // O TS não marca `solicitada` por conta própria: só a função transacional faz isso.
+      expect(
+        banco.rpcs.filter(
+          (x) =>
+            x.fn === "fn_historico_aplicar_midia" &&
+            (x.args.p_patch as Linha).media_status === "solicitada",
+        ),
+      ).toHaveLength(0);
+    });
+
+    it("resposta ambígua: repetir o pedido (a resposta se perdeu) não emite de novo", async () => {
+      const banco = cenario();
+      const { canal } = canalQue({ [idNoCanal("m1")]: { url: "http://waha/m1", erro: false } });
+
+      expect(await resolverUmaMidia(banco.admin, canal, pedido("m1", "cron"))).toBe("baixada");
+      expect(await resolverUmaMidia(banco.admin, canal, pedido("m1", "cron"))).toBe("ja_resolvida");
+
+      expect(emitidos(banco)).toHaveLength(1);
+      expect(meta(linha(banco)).media_status).toBe("solicitada");
     });
   });
 });
@@ -798,27 +895,50 @@ describe("drenarMidiasPendentes", () => {
     }
   });
 
-  describe("M5: teto diário de volume", () => {
-    it("com o teto atingido não reserva nem chama o canal", async () => {
-      const banco = bancoFalso({ ...baseDeCenario(), messages: [pendente("m1")] });
-      banco.respostasDeRpc.fn_historico_midias_do_dia = 5000;
+  describe("M5: orçamento diário de CHAMADAS de download, reservado antes de baixar", () => {
+    it("reserva o lote no orçamento ANTES de ler as linhas, e devolve o que não usou", async () => {
+      const banco = bancoFalso({ ...baseDeCenario(), messages: [pendente("m1"), pendente("m2")] });
       const { canal, pedidos } = canalQue({});
 
       const r = await drenarMidiasPendentes(banco.admin, { canal, lote: 10, limiteDia: 5000 });
 
-      expect(r).toMatchObject({ parou: "teto_diario", pedidos_nas_24h: 5000, examinadas: 0 });
+      const ordem = banco.rpcs.map((x) => x.fn);
+      expect(ordem.indexOf("fn_historico_orcamento_reservar")).toBeLessThan(
+        ordem.indexOf("fn_historico_reservar_midias"),
+      );
+      expect(banco.rpcs.find((x) => x.fn === "fn_historico_orcamento_reservar")?.args).toEqual({
+        p_quantos: 10,
+        p_teto: 5000,
+      });
+      expect(pedidos).toHaveLength(2);
+      // 10 reservados, 2 usados: os 8 que sobraram voltam, e o gasto do dia fecha em 2 CHAMADAS.
+      expect(banco.rpcs.find((x) => x.fn === "fn_historico_orcamento_devolver")?.args).toEqual({
+        p_quantos: 8,
+      });
+      expect(banco.orcamento.gasto).toBe(2);
+      expect(r.orcamento_concedido).toBe(10);
+    });
+
+    it("com o orçamento esgotado não lê linha nem chama o canal", async () => {
+      const banco = bancoFalso({ ...baseDeCenario(), messages: [pendente("m1")] });
+      banco.orcamento.gasto = 5000;
+      const { canal, pedidos } = canalQue({});
+
+      const r = await drenarMidiasPendentes(banco.admin, { canal, lote: 10, limiteDia: 5000 });
+
+      expect(r).toMatchObject({ parou: "teto_diario", orcamento_concedido: 0, examinadas: 0 });
       expect(pedidos).toHaveLength(0);
       expect(banco.rpcs.some((x) => x.fn === "fn_historico_reservar_midias")).toBe(false);
     });
 
-    it("perto do teto, o lote encolhe para o que resta no dia", async () => {
+    it("perto do teto, o lote encolhe para o saldo", async () => {
       const banco = bancoFalso({
         ...baseDeCenario(),
         messages: Array.from({ length: 6 }, (_, i) =>
           pendente(`m${i}`, { sent_at: `2026-11-0${i + 1}T00:00:00Z` }),
         ),
       });
-      banco.respostasDeRpc.fn_historico_midias_do_dia = 4998;
+      banco.orcamento.gasto = 4998;
       const { canal, pedidos } = canalQue({});
 
       await drenarMidiasPendentes(banco.admin, { canal, lote: 10, limiteDia: 5000 });
@@ -827,19 +947,152 @@ describe("drenarMidiasPendentes", () => {
       expect(banco.rpcs.find((x) => x.fn === "fn_historico_reservar_midias")?.args.p_lote).toBe(2);
     });
 
-    it("limiteDia 0 tira o teto (nem consulta o volume)", async () => {
+    it("duas execuções simultâneas NÃO passam do teto (o saldo é de quem reservou primeiro)", async () => {
+      const banco = bancoFalso({
+        ...baseDeCenario(),
+        messages: Array.from({ length: 12 }, (_, i) =>
+          pendente(`m${String(i).padStart(2, "0")}`, {
+            sent_at: `2026-11-${String(i + 1).padStart(2, "0")}T00:00:00Z`,
+          }),
+        ),
+      });
+      const a = canalQue({});
+      const b = canalQue({});
+
+      await Promise.all([
+        drenarMidiasPendentes(banco.admin, { canal: a.canal, lote: 8, limiteDia: 10 }),
+        drenarMidiasPendentes(banco.admin, { canal: b.canal, lote: 8, limiteDia: 10 }),
+      ]);
+
+      expect(a.pedidos.length + b.pedidos.length).toBeLessThanOrEqual(10);
+      expect(a.pedidos.length + b.pedidos.length).toBe(10);
+    });
+
+    it("limiteDia 0 passa teto 0 ao banco (sem teto, mas a conta segue)", async () => {
       const banco = bancoFalso({ ...baseDeCenario(), messages: [pendente("m1")] });
       const { canal, pedidos } = canalQue({});
       await drenarMidiasPendentes(banco.admin, { canal, lote: 10, limiteDia: 0 });
       expect(pedidos).toHaveLength(1);
-      expect(banco.rpcs.some((x) => x.fn === "fn_historico_midias_do_dia")).toBe(false);
+      expect(banco.orcamento.tetos).toEqual([0]);
     });
 
     it("sem `limiteDia` nas opções vale o do ambiente (5000 por padrão)", async () => {
       const banco = bancoFalso({ ...baseDeCenario(), messages: [pendente("m1")] });
-      banco.respostasDeRpc.fn_historico_midias_do_dia = 5000;
+      banco.orcamento.gasto = 5000;
       const r = await drenarMidiasPendentes(banco.admin, { canal: canalQue({}).canal, lote: 10 });
       expect(r.parou).toBe("teto_diario");
+      expect(banco.orcamento.tetos).toEqual([5000]);
+    });
+
+    it("PONTO DE EXTENSÃO do disco: um freio que diz `livre: false` para a drenagem antes de gastar chamada", async () => {
+      const banco = bancoFalso({ ...baseDeCenario(), messages: [pendente("m1")] });
+      const { canal, pedidos } = canalQue({});
+      const freio = vi.fn(async () => ({ livre: false, motivo: "disco com 3% livre" }));
+
+      const r = await drenarMidiasPendentes(banco.admin, {
+        canal,
+        lote: 10,
+        limiteDia: 5000,
+        freioDeDisco: freio,
+      });
+
+      expect(freio).toHaveBeenCalledTimes(1);
+      expect(r.parou).toBe("disco");
+      expect(pedidos).toHaveLength(0);
+      expect(banco.rpcs).toHaveLength(0); // nem orçamento nem linha: nada foi tocado
+    });
+
+    it("hoje nada mede o disco: o freio padrão deixa passar", async () => {
+      const banco = bancoFalso({ ...baseDeCenario(), messages: [pendente("m1")] });
+      expect(await semFreioDeDisco()).toEqual({ livre: true });
+      const { canal, pedidos } = canalQue({});
+      await drenarMidiasPendentes(banco.admin, { canal, lote: 10, limiteDia: 5000 });
+      expect(pedidos).toHaveLength(1);
+    });
+  });
+
+  describe("rodízio entre canais (revisão do PR #88)", () => {
+    /** `n` canais saudáveis da mesma empresa, cada um com `porCanal` pendentes. */
+    function cenarioComCanais(n: number, porCanal: number) {
+      const canais = Array.from({ length: n }, (_, i) => ({
+        id: `c${String(i).padStart(2, "0")}`,
+        organization_id: ORG,
+        waha_session_name: `nome-c${String(i).padStart(2, "0")}`,
+        status: "WORKING",
+      }));
+      const mensagens = canais.flatMap((c, i) =>
+        Array.from({ length: porCanal }, (_, j) =>
+          pendente(`${c.id}-${j}`, {
+            channel_session_id: c.id,
+            // Os canais de índice menor têm as pendentes mais NOVAS: numa ordem por data, o último
+            // canal nunca entraria no lote.
+            sent_at: `2026-11-${String(28 - i).padStart(2, "0")}T10:0${j}:00Z`,
+          }),
+        ),
+      );
+      return { canais, mensagens };
+    }
+
+    it("com mais canais elegíveis (11) que o lote (10), o que ficou de fora é o PRIMEIRO da vez seguinte", async () => {
+      const { canais, mensagens } = cenarioComCanais(11, 3);
+      const banco = bancoFalso({
+        organizations: [{ id: ORG, status: "active" }],
+        channel_sessions: canais,
+        contacts: [
+          { id: "ct-1", organization_id: ORG, phone_number: "+5511900000001", source_metadata: {} },
+        ],
+        messages: mensagens,
+      });
+      const { canal, pedidos } = canalQue({});
+
+      await drenarMidiasPendentes(banco.admin, { canal, lote: 10, limiteDia: 0 });
+      const primeira = new Set(pedidos.map((p) => p[0]));
+      expect(primeira.size).toBe(10);
+      expect(primeira.has("nome-c10"), "o canal 11 ficou fora da 1ª vez").toBe(false);
+
+      pedidos.length = 0;
+      banco.avancar(301_000); // as reservas da 1ª vez vencem
+      await drenarMidiasPendentes(banco.admin, { canal, lote: 10, limiteDia: 0 });
+      expect(pedidos.map((p) => p[0])).toContain("nome-c10");
+    });
+
+    it("com reposição CONTÍNUA de pendentes mais novas nos outros canais, nenhum canal passa mais de 2 vezes sem ser atendido", async () => {
+      const { canais, mensagens } = cenarioComCanais(11, 2);
+      const banco = bancoFalso({
+        organizations: [{ id: ORG, status: "active" }],
+        channel_sessions: canais,
+        contacts: [
+          { id: "ct-1", organization_id: ORG, phone_number: "+5511900000001", source_metadata: {} },
+        ],
+        messages: mensagens,
+      });
+      const { canal, pedidos } = canalQue({});
+      const ultimaVez = new Map<string, number>();
+      let maiorEspera = 0;
+
+      for (let ciclo = 1; ciclo <= 30; ciclo++) {
+        // Chegam pendentes NOVAS em todos os canais, a cada ciclo.
+        for (const c of canais) {
+          banco.tabelas.messages!.push(
+            structuredClone(
+              pendente(`rep${ciclo}-${c.id}`, {
+                channel_session_id: c.id,
+                sent_at: `2026-12-${String(ciclo).padStart(2, "0")}T10:00:00Z`,
+              }),
+            ),
+          );
+        }
+        pedidos.length = 0;
+        banco.avancar(301_000);
+        await drenarMidiasPendentes(banco.admin, { canal, lote: 10, limiteDia: 0 });
+        for (const nome of new Set(pedidos.map((p) => p[0]))) ultimaVez.set(nome, ciclo);
+        for (const c of canais) {
+          maiorEspera = Math.max(maiorEspera, ciclo - (ultimaVez.get(`nome-${c.id}`) ?? 0));
+        }
+      }
+
+      expect(ultimaVez.size).toBe(11);
+      expect(maiorEspera).toBeLessThanOrEqual(2);
     });
   });
 
@@ -911,6 +1164,102 @@ describe("drenarMidiasPendentes", () => {
   });
 });
 
+describe("interruptor da instalação (decisão do dono: freio manual de disco)", () => {
+  const instalacao = (ligada: boolean | null) => ({
+    platform_settings: [{ id: 1, historico_midia_ligada: ligada }],
+  });
+  const comTrabalho = () => ({
+    organizations: [
+      { id: ORG, status: "active", settings: { historico_midia: { backfill: true } } },
+    ],
+    channel_sessions: [
+      { id: SESSAO, organization_id: ORG, waha_session_name: "nome-no-canal", status: "WORKING" },
+    ],
+    contacts: [
+      { id: "ct-1", organization_id: ORG, phone_number: "+5511900000001", source_metadata: {} },
+    ],
+    messages: [pendente("m1")],
+  });
+
+  it("DESLIGADO: a drenagem não toca o canal, o orçamento nem as linhas", async () => {
+    const banco = bancoFalso({ ...comTrabalho(), ...instalacao(false) });
+    const { canal, pedidos } = canalQue({});
+
+    const r = await drenarMidiasPendentes(banco.admin, { canal, lote: 10, limiteDia: 5000 });
+
+    expect(r.parou).toBe("desligada_pela_instalacao");
+    expect(pedidos).toHaveLength(0);
+    expect(banco.rpcs).toHaveLength(0);
+  });
+
+  it("DESLIGADO: o backfill não lê organização nem marca linha", async () => {
+    const banco = bancoFalso({ ...comTrabalho(), ...instalacao(false) });
+    banco.respostasDeRpc.fn_historico_marcar_midias_pendentes = 50;
+
+    const r = await prepararBackfillDeMidia(banco.admin, {
+      agora: new Date("2026-12-03T12:00:00Z"),
+    });
+
+    expect(r).toEqual({ desligada: true, organizacoes: 0, marcadas: 0, erros: [] });
+    expect(banco.rpcs).toHaveLength(0);
+  });
+
+  it("LIGADO (ou a instalação nunca opinou): tudo anda como antes", async () => {
+    for (const valor of [true, null]) {
+      const banco = bancoFalso({ ...comTrabalho(), ...instalacao(valor) });
+      banco.respostasDeRpc.fn_historico_marcar_midias_pendentes = 3;
+      const { canal, pedidos } = canalQue({});
+      expect(
+        (await prepararBackfillDeMidia(banco.admin, { agora: new Date("2026-12-03T12:00:00Z") }))
+          .marcadas,
+      ).toBe(3);
+      await drenarMidiasPendentes(banco.admin, { canal, lote: 10, limiteDia: 0 });
+      expect(pedidos, String(valor)).toHaveLength(1);
+    }
+  });
+
+  it("instalação sem a linha em platform_settings = ligada (o padrão de quem nunca abriu a tela)", async () => {
+    const banco = bancoFalso({ ...comTrabalho(), platform_settings: [] });
+    expect(await midiaDoHistoricoLigada(banco.admin)).toBe(true);
+  });
+
+  it("lê o banco A CADA execução: desligar no meio vale já na seguinte (sem memo)", async () => {
+    const banco = bancoFalso({ ...comTrabalho(), ...instalacao(null) });
+    const { canal, pedidos } = canalQue({});
+
+    await drenarMidiasPendentes(banco.admin, { canal, lote: 10, limiteDia: 0 });
+    expect(pedidos).toHaveLength(1);
+
+    banco.tabelas.platform_settings![0]!.historico_midia_ligada = false; // o administrador clicou
+    banco.avancar(301_000);
+    const r = await drenarMidiasPendentes(banco.admin, { canal, lote: 10, limiteDia: 0 });
+    expect(r.parou).toBe("desligada_pela_instalacao");
+    expect(pedidos).toHaveLength(1); // nenhum download novo
+  });
+
+  it("não conseguir LER a chave é falha fechada: esta execução não baixa nem marca", async () => {
+    const banco = bancoFalso({ ...comTrabalho(), ...instalacao(null) });
+    banco.falhasDeLeitura.platform_settings = "connection reset";
+    const { canal, pedidos } = canalQue({});
+
+    expect(await midiaDoHistoricoLigada(banco.admin)).toBe(false);
+    const r = await drenarMidiasPendentes(banco.admin, { canal, lote: 10, limiteDia: 0 });
+    expect(r.parou).toBe("desligada_pela_instalacao");
+    expect(pedidos).toHaveLength(0);
+    expect((await prepararBackfillDeMidia(banco.admin)).desligada).toBe(true);
+  });
+
+  it("a métrica do dia (baixadas hoje / teto) vem do orçamento do dia", async () => {
+    const hoje = new Date().toISOString().slice(0, 10);
+    const banco = bancoFalso({
+      historico_midia_orcamento: [{ dia: hoje, chamadas: 1234 }],
+    } as never);
+    expect(await lerMetricaDoDia(banco.admin, 5000)).toEqual({ baixadasHoje: 1234, teto: 5000 });
+    const vazio = bancoFalso({});
+    expect(await lerMetricaDoDia(vazio.admin, 5000)).toEqual({ baixadasHoje: 0, teto: 5000 });
+  });
+});
+
 describe("backfill opt-in", () => {
   it("configDoBackfill: desligado por padrão, janela 30 e nunca acima do teto da instalação", () => {
     expect(configDoBackfill({})).toEqual({ ligado: false, janelaDias: 30 });
@@ -945,7 +1294,7 @@ describe("backfill opt-in", () => {
 
     const r = await prepararBackfillDeMidia(banco.admin, { agora, teto: 200, maximoDias: 90 });
 
-    expect(r).toEqual({ organizacoes: 1, marcadas: 37 });
+    expect(r).toEqual({ organizacoes: 1, marcadas: 37, erros: [] });
     const chamadas = banco.rpcs.filter((x) => x.fn === "fn_historico_marcar_midias_pendentes");
     expect(chamadas).toHaveLength(1);
     expect(chamadas[0]!.args).toEqual({
@@ -953,6 +1302,70 @@ describe("backfill opt-in", () => {
       p_desde: "2026-11-19T12:00:00.000Z",
       p_limite: 200,
     });
+  });
+
+  it("erro no backfill de UMA organização não impede o das outras (erro isolado, registrado em `erros`)", async () => {
+    const banco = bancoFalso({
+      organizations: [
+        { id: "org-a", status: "active", settings: { historico_midia: { backfill: true } } },
+        { id: "org-b", status: "active", settings: { historico_midia: { backfill: true } } },
+      ],
+    });
+    banco.respostasDeRpc.fn_historico_marcar_midias_pendentes = 12;
+    banco.falhasDeRpc["fn_historico_marcar_midias_pendentes:org-a"] = "deadlock detectado";
+
+    const r = await prepararBackfillDeMidia(banco.admin, {
+      agora: new Date("2026-12-03T12:00:00Z"),
+    });
+
+    expect(r.organizacoes).toBe(2);
+    expect(r.marcadas).toBe(12); // a org-b marcou
+    expect(r.erros).toEqual([
+      { organizationId: "org-a", erro: expect.stringContaining("deadlock detectado") },
+    ]);
+    const chamadas = banco.rpcs.filter((x) => x.fn === "fn_historico_marcar_midias_pendentes");
+    expect(chamadas.map((x) => x.args.p_org)).toEqual(["org-a", "org-b"]);
+  });
+
+  it("o backfill que falha numa empresa NÃO impede a drenagem da mídia de OUTRA empresa", async () => {
+    const banco = bancoFalso({
+      organizations: [
+        { id: "org-a", status: "active", settings: { historico_midia: { backfill: true } } },
+        { id: "org-b", status: "active", settings: {} },
+      ],
+      channel_sessions: [
+        { id: "sess-b", organization_id: "org-b", waha_session_name: "nome-b", status: "WORKING" },
+      ],
+      contacts: [
+        {
+          id: "ct-b",
+          organization_id: "org-b",
+          phone_number: "+5511900000009",
+          source_metadata: {},
+        },
+      ],
+      messages: [
+        pendente("mb", {
+          organization_id: "org-b",
+          channel_session_id: "sess-b",
+          contact_id: "ct-b",
+          external_id: "false_5511900000009@c.us_mb",
+        }),
+      ],
+    });
+    banco.falhasDeRpc["fn_historico_marcar_midias_pendentes:org-a"] = "boom";
+    const { canal, pedidos } = canalQue({
+      "false_5511900000009@c.us_mb": { url: "http://waha/mb", erro: false },
+    });
+
+    const backfill = await prepararBackfillDeMidia(banco.admin, {
+      agora: new Date("2026-12-03T12:00:00Z"),
+    });
+    const drenagem = await drenarMidiasPendentes(banco.admin, { canal, lote: 10, limiteDia: 0 });
+
+    expect(backfill.erros).toHaveLength(1);
+    expect(pedidos).toHaveLength(1);
+    expect(drenagem.baixadas).toBe(1);
   });
 
   it("não marca mais enquanto a fila da organização está cheia", async () => {

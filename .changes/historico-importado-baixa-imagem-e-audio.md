@@ -11,5 +11,5 @@ guarda aparece como indisponível, e nenhuma mensagem antiga dispara resposta de
 automação, notificação ou transcrição. Para as conversas importadas antes, o administrador da instalação pode ligar a recuperação por
 empresa (ainda sem tela), com janela de 30 dias por padrão. O ritmo é de 10 arquivos por minuto
 (`HISTORICO_MIDIA_LOTE`, 0 desliga), com teto de 5000 por dia (`HISTORICO_MIDIA_MAX_POR_DIA`,
-cerca de 1,2 GB por dia em cada lugar onde o arquivo é guardado), e a atualização aplica a estrutura sozinha, sem exigir
+cerca de 1,2 GB por dia em cada lugar onde o arquivo é guardado), e quem administra a instalação pode pausar tudo em /admin/sistema (bloco "Mídia das conversas antigas importadas"), sem reiniciar nada, caso o disco aperte. A atualização aplica a estrutura sozinha, sem exigir
 configuração na VPS.

@@ -52,7 +52,7 @@ vi.mock("@/lib/channels/historico/quedas", () => ({
 // A mídia do histórico (#87) tem o próprio teste (historico-midia-drenagem): aqui só
 // importa que o cron a chame DEPOIS das rodadas, com o prazo, e que falha dela não tire a resposta.
 const midiaEspiao = vi.hoisted(() => ({
-  backfill: vi.fn(async (_admin: unknown) => ({ organizacoes: 0, marcadas: 0 })),
+  backfill: vi.fn(async (_admin: unknown) => ({ organizacoes: 0, marcadas: 0, erros: [] as unknown[] })),
   drenar: vi.fn(async (_admin: unknown, _opcoes: { prazo?: number }) => ({ baixadas: 0 })),
   ordem: [] as string[],
 }));
@@ -229,7 +229,7 @@ describe("cron da importação do histórico (#999)", () => {
 
   it("depois das rodadas, marca o backfill e drena a mídia do histórico com o prazo da chamada (#87)", async () => {
     h.tabela = [linha("a")];
-    midiaEspiao.backfill.mockImplementation(async () => (midiaEspiao.ordem.push("backfill"), { organizacoes: 1, marcadas: 4 }));
+    midiaEspiao.backfill.mockImplementation(async () => (midiaEspiao.ordem.push("backfill"), { organizacoes: 1, marcadas: 4, erros: [] as unknown[] }));
     midiaEspiao.drenar.mockImplementation(async () => (midiaEspiao.ordem.push("drenar"), { baixadas: 3 }));
     h.aposSelect = () => midiaEspiao.ordem.push("rodadas-lidas");
 
@@ -239,12 +239,34 @@ describe("cron da importação do histórico (#999)", () => {
     expect(h.rodadas.map((x) => x.id)).toEqual(["a"]);
     const opcoes = midiaEspiao.drenar.mock.calls[0]![1];
     expect(opcoes.prazo).toBe(h.rodadas[0]!.opcoes!.prazo); // o MESMO prazo da chamada
-    expect((await r.json()).data.midia).toEqual({ marcadas: 4, drenagem: { baixadas: 3 } });
+    expect((await r.json()).data.midia).toEqual({ marcadas: 4, erros_do_backfill: 0, drenagem: { baixadas: 3 } });
   });
 
   it("sem rodada rodando a drenagem ainda anda (a importação ao parear não tem rodada)", async () => {
     h.tabela = [];
     await chamar();
+    expect(midiaEspiao.drenar).toHaveBeenCalledTimes(1);
+  });
+
+  it("backfill e drenagem são passos INDEPENDENTES: o backfill que lança não impede a drenagem (revisão do PR #88)", async () => {
+    h.tabela = [linha("a")];
+    midiaEspiao.backfill.mockRejectedValueOnce(new Error("organizations fora do ar"));
+
+    const r = await chamar();
+
+    expect(r.status).toBe(200);
+    expect(midiaEspiao.drenar).toHaveBeenCalledTimes(1);
+    expect(h.rodadas.map((x) => x.id)).toEqual(["a"]);
+  });
+
+  it("erro do backfill em UMA empresa aparece na resposta e a drenagem segue", async () => {
+    midiaEspiao.backfill.mockResolvedValueOnce({
+      organizacoes: 2,
+      marcadas: 7,
+      erros: [{ organizationId: "org-x", erro: "boom" }],
+    });
+    const r = await chamar();
+    expect((await r.json()).data.midia).toMatchObject({ marcadas: 7, erros_do_backfill: 1 });
     expect(midiaEspiao.drenar).toHaveBeenCalledTimes(1);
   });
 

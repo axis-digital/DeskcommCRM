@@ -106,6 +106,7 @@ const PASSOS_DEPOIS_DO_PORTAO = [
   "for (l of linhas)",
   "const midia",
   "expr await passo(...)",
+  "expr await passo(...)",
   "return",
 ] as const;
 void PASSOS_DEPOIS_DO_PORTAO;
@@ -243,11 +244,21 @@ async function handle(req: NextRequest): Promise<Response> {
     }
   }
 
-  // A mídia do histórico: o backfill marca, a drenagem baixa. Cada um com o seu
-  // try/catch: um que falha não derruba a resposta das rodadas que já andaram.
-  const midia = { marcadas: 0, drenagem: null as Awaited<ReturnType<typeof drenarMidiasPendentes>> | null };
-  await passo("mídia do histórico", async () => {
-    midia.marcadas = (await prepararBackfillDeMidia(admin)).marcadas;
+  // A mídia do histórico: o backfill marca, a drenagem baixa. SÃO DOIS PASSOS, cada um com o seu
+  // try/catch: o backfill falhar (a leitura das organizações, ou uma delas) não pode deixar sem
+  // drenagem a mídia recém-importada, que nem passa pelo backfill. O erro de UMA organização no
+  // backfill já é isolado dentro de `prepararBackfillDeMidia`.
+  const midia = {
+    marcadas: 0,
+    erros_do_backfill: 0,
+    drenagem: null as Awaited<ReturnType<typeof drenarMidiasPendentes>> | null,
+  };
+  await passo("backfill de mídia do histórico", async () => {
+    const r = await prepararBackfillDeMidia(admin);
+    midia.marcadas = r.marcadas;
+    midia.erros_do_backfill = r.erros.length;
+  });
+  await passo("drenagem de mídia do histórico", async () => {
     midia.drenagem = await drenarMidiasPendentes(admin, { prazo });
   });
 

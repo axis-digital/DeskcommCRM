@@ -47,6 +47,7 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 
 import { MARGEM_PARA_CHAMADA_MS, TETO_DO_DOWNLOAD_MS } from "@/lib/channels/historico/prazo";
+import { midiaDoHistoricoLigada } from "@/lib/channels/historico/interruptor";
 import { logger } from "@/lib/logger";
 import { STATUS_OPERANTE } from "@/lib/organizacao/operante";
 import { getWahaClient } from "@/lib/waha/client";
@@ -116,16 +117,19 @@ export function ehTempoEsgotado(err: unknown): boolean {
 type FalhaDoCanal = "tempo" | "mensagem" | "canal";
 
 /**
- * De quem é a falha. `mensagem`: o canal respondeu e recusou ESTA mídia (404, 410, 500...);
- * `tempo`: o pedido estourou; `canal`: o canal não está em condições (rede, 408, 429, 502,
- * 503, 504, erro desconhecido). Só a segunda e a terceira dizem algo sobre o resto da fila.
+ * De quem é a falha. `mensagem`: o canal respondeu 4xx e recusou ESTA mídia (404, 410, 422...);
+ * `tempo`: o pedido estourou; `canal`: o canal não está em condições (rede, 408, 429, QUALQUER
+ * 5xx, erro desconhecido). O 500 do WAHA é genérico: o cliente (`baixarMidiaDaMensagem`) só
+ * guarda o status, então nada diz que o erro é da mensagem, e tratá-lo como tal perderia
+ * mídias recuperáveis numa falha global transitória. Só `tempo` e `canal` dizem algo sobre
+ * o resto da fila.
  */
 export function classificarFalhaDoCanal(err: unknown): FalhaDoCanal {
   if (ehTempoEsgotado(err)) return "tempo";
   const status = /^waha_media_(\d{3})/.exec(err instanceof Error ? err.message : "")?.[1];
   if (!status) return "canal";
   const n = Number(status);
-  return n === 408 || n === 429 || n >= 502 ? "canal" : "mensagem";
+  return n === 408 || n === 429 || n >= 500 ? "canal" : "mensagem";
 }
 
 /** `rodada`: a página da importação em andamento. `cron`: a drenagem de um lote, sem pressa e sem parar por uma mídia ruim. */
@@ -258,40 +262,16 @@ export async function resolverUmaMidia(
     );
   }
 
-  // `solicitada` (e não `pendente`) para ninguém pedir de novo; o worker troca por `stored`.
-  // O patch preserva `historico_importado`: é ele que impede a derivação paga.
-  const gravou = await aplicarNaMensagem(
-    admin,
-    organizationId,
-    mensagem.id,
-    "pendente",
-    { media_status: "solicitada" },
-    { mediaUrl: url },
+  // UMA função no banco marca `solicitada`, grava a URL e emite `media.persist_requested` na
+  // mesma transação: não existe `solicitada` sem evento (queda entre os passos), e a chamada
+  // repetida (resposta que se perdeu) devolve false sem emitir de novo. O patch preserva
+  // `historico_importado`: é ele que impede a derivação paga.
+  const { data: pedida, error: erroDoPedido } = await admin.rpc(
+    "fn_historico_solicitar_midia" as never,
+    { p_org: organizationId, p_id: mensagem.id, p_url: url } as never,
   );
-  if (!gravou) return "ja_resolvida";
-  const { error: erroDoEmit } = await admin.rpc(
-    "emit_event" as never,
-    {
-      p_event_type: "media.persist_requested",
-      p_entity_kind: "message",
-      p_entity_id: mensagem.id,
-      p_payload: { message_id: mensagem.id, conversation_id: pedido.conversationId },
-      p_metadata: { source: "historico_importado" },
-      p_organization_id: organizationId,
-    } as never,
-  );
-  if (erroDoEmit) {
-    // Desfaz para a próxima tentativa; o pedido não saiu. Só se ainda estiver `solicitada`.
-    await aplicarNaMensagem(
-      admin,
-      organizationId,
-      mensagem.id,
-      "solicitada",
-      { media_status: "pendente" },
-      { limparUrl: true },
-    );
-    throw new Error(`emit_event: ${mensagemDeErro(erroDoEmit)}`);
-  }
+  if (erroDoPedido) throw new Error(`historico_midia_solicitar: ${mensagemDeErro(erroDoPedido)}`);
+  if (pedida !== true) return "ja_resolvida";
   return "baixada";
 }
 
@@ -341,6 +321,94 @@ export function idsNoCanalDaLinha(
   };
 }
 
+// ─── Orçamento de downloads e freio de disco ────────────────────────────────
+
+/**
+ * PONTO DE EXTENSÃO: o freio por espaço livre em disco. NÃO está implementado de propósito: a
+ * issue pede "parar se o livre cair abaixo de X", mas o app não vê o disco de quem guarda o
+ * arquivo (o `/app/.media` do WAHA e o Storage do Supabase moram noutra máquina), e a decisão
+ * de COMO medir (endpoint do WAHA, métrica do host, sinal do provedor de Storage) e de QUAL
+ * limite é do dono do produto. Quem implementar devolve `{ livre: false, motivo }` e as duas
+ * portas de entrada (a rodada manual e o cron) param antes de gastar uma chamada de download.
+ */
+export type FreioDeDisco = () => Promise<{ livre: boolean; motivo?: string }>;
+
+/** Hoje nada mede o disco: sempre livre. Trocar aqui (ou passar `freioDeDisco`) quando houver decisão. */
+export const semFreioDeDisco: FreioDeDisco = async () => ({ livre: true });
+
+export interface OrcamentoConcedido {
+  concedidas: number;
+  /** Por que não veio tudo: o teto do dia acabou ou o freio de disco segurou. */
+  negadoPor: "teto_diario" | "disco" | null;
+}
+
+/**
+ * Reserva `quantos` CHAMADAS de download ao WAHA no orçamento do dia (a instalação inteira),
+ * ANTES de baixar. É atômico no banco: duas execuções simultâneas não passam do teto. A
+ * rodada manual reserva 1 por download; o cron reserva o lote. Teto 0 = sem teto.
+ */
+export async function reservarOrcamentoDeDownloads(
+  admin: SupabaseClient,
+  quantos: number,
+  opcoes: { limiteDia?: number; freioDeDisco?: FreioDeDisco } = {},
+): Promise<OrcamentoConcedido> {
+  if (quantos < 1) return { concedidas: 0, negadoPor: null };
+  const freio = await (opcoes.freioDeDisco ?? semFreioDeDisco)();
+  if (!freio.livre) return { concedidas: 0, negadoPor: "disco" };
+  const { data, error } = await admin.rpc(
+    "fn_historico_orcamento_reservar" as never,
+    {
+      p_quantos: quantos,
+      p_teto: opcoes.limiteDia ?? tetoPorDiaDoAmbiente(),
+    } as never,
+  );
+  if (error) throw new Error(`historico_midia_orcamento: ${mensagemDeErro(error)}`);
+  const concedidas = typeof data === "number" ? data : 0;
+  return { concedidas, negadoPor: concedidas < 1 ? "teto_diario" : null };
+}
+
+/** Devolve ao orçamento o que foi reservado e não chegou a ser baixado. */
+export async function devolverOrcamentoDeDownloads(
+  admin: SupabaseClient,
+  quantos: number,
+): Promise<void> {
+  if (quantos < 1) return;
+  const { error } = await admin.rpc(
+    "fn_historico_orcamento_devolver" as never,
+    {
+      p_quantos: quantos,
+    } as never,
+  );
+  if (error) {
+    logger.warn("[historico-midia] devolução do orçamento falhou", {
+      detail: mensagemDeErro(error),
+    });
+  }
+}
+
+/** Soma as mídias resolvidas ao canal (métricas da tela de conexões). Falha aqui não derruba ninguém. */
+export async function somarMetricasDoCanal(
+  admin: SupabaseClient,
+  organizationId: string,
+  sessionId: string,
+  baixadas: number,
+  indisponiveis: number,
+): Promise<void> {
+  if (baixadas < 1 && indisponiveis < 1) return;
+  const { error } = await admin.rpc(
+    "fn_historico_somar_midias" as never,
+    {
+      p_org: organizationId,
+      p_session: sessionId,
+      p_baixadas: baixadas,
+      p_indisponiveis: indisponiveis,
+    } as never,
+  );
+  if (error) {
+    logger.warn("[historico-midia] soma das métricas falhou", { detail: mensagemDeErro(error) });
+  }
+}
+
 // ─── Drenagem pelo cron ─────────────────────────────────────────────────────
 
 /** `HISTORICO_MIDIA_LOTE`: inteiro de 0 a 50; vazio/inválido = padrão; 0 = drenagem desligada. */
@@ -361,9 +429,9 @@ export function maximoDoBackfillDoAmbiente(
 }
 
 /**
- * `HISTORICO_MIDIA_MAX_POR_DIA`: pedidos de mídia do histórico por dia, na instalação.
- * Vazio/inválido = 5000 (≈ 1,2 GB/dia no Storage e outro tanto no `/app/.media` do WAHA, a
- * ~250 KB); `0` tira o teto de propósito.
+ * `HISTORICO_MIDIA_MAX_POR_DIA`: CHAMADAS de download ao WAHA por dia (dia em UTC), na
+ * instalação inteira, somando a rodada manual e o cron. Vazio/inválido = 5000 (≈ 1,2 GB/dia no
+ * Storage e outro tanto no `/app/.media` do WAHA, a ~250 KB); `0` tira o teto de propósito.
  */
 export function tetoPorDiaDoAmbiente(valor = process.env.HISTORICO_MIDIA_MAX_POR_DIA): number {
   if (valor === undefined || valor.trim() === "") return TETO_PADRAO_POR_DIA;
@@ -380,16 +448,26 @@ export interface ResultadoDaDrenagem {
   pendentes: number;
   ja_resolvidas: number;
   chamadas: number;
-  /** Pedidos de mídia do histórico nas últimas 24 h, antes desta execução (null = teto desligado). */
-  pedidos_nas_24h: number | null;
+  /** Chamadas de download reservadas no orçamento do dia por esta execução. */
+  orcamento_concedido: number;
   parou:
-    "fila_vazia" | "lote" | "prazo" | "erro_do_canal" | "desligada" | "sem_canal" | "teto_diario";
+    | "fila_vazia"
+    | "lote"
+    | "prazo"
+    | "erro_do_canal"
+    | "desligada"
+    | "sem_canal"
+    | "teto_diario"
+    | "disco"
+    | "desligada_pela_instalacao";
 }
 
 export interface OpcoesDaDrenagem {
   lote?: number;
-  /** Teto de pedidos por dia da instalação; 0 = sem teto. Ausente = `HISTORICO_MIDIA_MAX_POR_DIA`. */
+  /** Teto de chamadas de download por dia da instalação; 0 = sem teto. Ausente = `HISTORICO_MIDIA_MAX_POR_DIA`. */
   limiteDia?: number;
+  /** Ponto de extensão do freio por espaço livre (ver `FreioDeDisco`). Ausente = `semFreioDeDisco`. */
+  freioDeDisco?: FreioDeDisco;
   /** Epoch ms: passado `prazo - MARGEM_PARA_CHAMADA_MS` não começa outra chamada ao canal. */
   prazo?: number;
   relogio?: () => number;
@@ -419,7 +497,7 @@ const VAZIA: ResultadoDaDrenagem = {
   pendentes: 0,
   ja_resolvidas: 0,
   chamadas: 0,
-  pedidos_nas_24h: null,
+  orcamento_concedido: 0,
   parou: "fila_vazia",
 };
 
@@ -441,6 +519,10 @@ export async function drenarMidiasPendentes(
 ): Promise<ResultadoDaDrenagem> {
   let lote = opcoes.lote ?? loteDeMidiasDoAmbiente();
   if (lote <= 0) return { ...VAZIA, parou: "desligada" };
+  // O interruptor da INSTALAÇÃO (freio manual de disco), lido do banco a cada execução: desligado,
+  // nem o orçamento, nem a leitura das linhas, nem o canal são tocados.
+  if (!(await midiaDoHistoricoLigada(admin)))
+    return { ...VAZIA, parou: "desligada_pela_instalacao" };
   // Sem canal configurado não há de onde baixar: a marca fica e a drenagem espera.
   const canal = opcoes.canal === undefined ? getWahaClient() : opcoes.canal;
   if (!canal) return { ...VAZIA, parou: "sem_canal" };
@@ -449,17 +531,29 @@ export async function drenarMidiasPendentes(
     opcoes.prazo !== undefined && opcoes.prazo - relogio() < MARGEM_PARA_CHAMADA_MS;
   const r: ResultadoDaDrenagem = { ...VAZIA };
 
-  const limiteDia = opcoes.limiteDia ?? tetoPorDiaDoAmbiente();
-  if (limiteDia > 0) {
-    const { data: feitas, error: erroDoDia } = await admin.rpc(
-      "fn_historico_midias_do_dia" as never,
-    );
-    if (erroDoDia) throw new Error(`historico_midia_dia: ${mensagemDeErro(erroDoDia)}`);
-    r.pedidos_nas_24h = typeof feitas === "number" ? feitas : 0;
-    if (r.pedidos_nas_24h >= limiteDia) return { ...r, parou: "teto_diario" };
-    lote = Math.min(lote, limiteDia - r.pedidos_nas_24h);
+  // O orçamento é reservado ANTES de ler as linhas e do primeiro download, atomicamente no banco;
+  // o que não for usado volta no fim.
+  const orcamento = await reservarOrcamentoDeDownloads(admin, lote, {
+    limiteDia: opcoes.limiteDia,
+    freioDeDisco: opcoes.freioDeDisco,
+  });
+  r.orcamento_concedido = orcamento.concedidas;
+  if (orcamento.concedidas < 1) return { ...r, parou: orcamento.negadoPor ?? "teto_diario" };
+  lote = Math.min(lote, orcamento.concedidas);
+  try {
+    return await drenarComOrcamento(admin, canal, lote, r, semTempo);
+  } finally {
+    await devolverOrcamentoDeDownloads(admin, orcamento.concedidas - r.chamadas);
   }
+}
 
+async function drenarComOrcamento(
+  admin: SupabaseClient,
+  canal: CanalDeMidia,
+  lote: number,
+  r: ResultadoDaDrenagem,
+  semTempo: () => boolean,
+): Promise<ResultadoDaDrenagem> {
   const { data, error } = await admin.rpc(
     "fn_historico_reservar_midias" as never,
     {
@@ -538,20 +632,7 @@ export async function drenarMidiasPendentes(
   }
 
   for (const c of porCanal.values()) {
-    const { error: erroDaSoma } = await admin.rpc(
-      "fn_historico_somar_midias" as never,
-      {
-        p_org: c.organizationId,
-        p_session: c.sessionId,
-        p_baixadas: c.baixadas,
-        p_indisponiveis: c.indisponiveis,
-      } as never,
-    );
-    if (erroDaSoma) {
-      logger.warn("[historico-midia] soma das métricas falhou", {
-        detail: mensagemDeErro(erroDaSoma),
-      });
-    }
+    await somarMetricasDoCanal(admin, c.organizationId, c.sessionId, c.baixadas, c.indisponiveis);
   }
   return r;
 }
@@ -584,8 +665,12 @@ export function configDoBackfill(
 }
 
 export interface ResultadoDoBackfill {
+  /** O interruptor da instalação está desligado: nada foi lido nem marcado. */
+  desligada?: boolean;
   organizacoes: number;
   marcadas: number;
+  /** Organizações cujo backfill falhou nesta execução: o erro de uma não impede as outras. */
+  erros: Array<{ organizationId: string; erro: string }>;
 }
 
 /**
@@ -600,7 +685,9 @@ export async function prepararBackfillDeMidia(
   const agora = opcoes.agora ?? new Date();
   const teto = opcoes.teto ?? TETO_DO_BACKFILL_POR_RODADA;
   const maximo = opcoes.maximoDias ?? maximoDoBackfillDoAmbiente();
-  const r: ResultadoDoBackfill = { organizacoes: 0, marcadas: 0 };
+  const r: ResultadoDoBackfill = { organizacoes: 0, marcadas: 0, erros: [] };
+  // Marcar backfill só enche a fila que a drenagem não vai esvaziar: o interruptor vale para os dois.
+  if (!(await midiaDoHistoricoLigada(admin))) return { ...r, desligada: true };
 
   const { data, error } = await admin
     .from("organizations")
@@ -613,25 +700,40 @@ export async function prepararBackfillDeMidia(
     const cfg = configDoBackfill(org.settings, maximo);
     if (!cfg.ligado) continue;
     r.organizacoes += 1;
-    const { count, error: erroDaFila } = await admin
-      .from("messages")
-      .select("id", { count: "exact", head: true })
-      .eq("organization_id", org.id)
-      .eq("metadata->>media_status", "pendente")
-      .eq("metadata->>historico_importado", "true");
-    if (erroDaFila) throw new Error(`historico_midia_fila: ${mensagemDeErro(erroDaFila)}`);
-    if ((count ?? 0) >= FILA_CURTA) continue;
-    const desde = new Date(agora.getTime() - cfg.janelaDias * 86_400_000).toISOString();
-    const { data: marcadas, error: erroDaMarca } = await admin.rpc(
-      "fn_historico_marcar_midias_pendentes" as never,
-      {
-        p_org: org.id,
-        p_desde: desde,
-        p_limite: teto,
-      } as never,
-    );
-    if (erroDaMarca) throw new Error(`historico_midia_marcar: ${mensagemDeErro(erroDaMarca)}`);
-    r.marcadas += typeof marcadas === "number" ? marcadas : 0;
+    try {
+      r.marcadas += await marcarBackfillDaOrganizacao(admin, org.id, cfg.janelaDias, agora, teto);
+    } catch (err) {
+      // Erro isolado por organização: a vizinha ainda marca, e a drenagem nem depende disto.
+      r.erros.push({ organizationId: org.id, erro: mensagemDeErro(err) });
+      logger.warn("[historico-midia] backfill falhou", {
+        organizationId: org.id,
+        detail: mensagemDeErro(err),
+      });
+    }
   }
   return r;
+}
+
+async function marcarBackfillDaOrganizacao(
+  admin: SupabaseClient,
+  organizationId: string,
+  janelaDias: number,
+  agora: Date,
+  teto: number,
+): Promise<number> {
+  const { count, error: erroDaFila } = await admin
+    .from("messages")
+    .select("id", { count: "exact", head: true })
+    .eq("organization_id", organizationId)
+    .eq("metadata->>media_status", "pendente")
+    .eq("metadata->>historico_importado", "true");
+  if (erroDaFila) throw new Error(`historico_midia_fila: ${mensagemDeErro(erroDaFila)}`);
+  if ((count ?? 0) >= FILA_CURTA) return 0;
+  const desde = new Date(agora.getTime() - janelaDias * 86_400_000).toISOString();
+  const { data: marcadas, error: erroDaMarca } = await admin.rpc(
+    "fn_historico_marcar_midias_pendentes" as never,
+    { p_org: organizationId, p_desde: desde, p_limite: teto } as never,
+  );
+  if (erroDaMarca) throw new Error(`historico_midia_marcar: ${mensagemDeErro(erroDaMarca)}`);
+  return typeof marcadas === "number" ? marcadas : 0;
 }
