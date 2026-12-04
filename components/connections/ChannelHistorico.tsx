@@ -47,6 +47,11 @@ interface Historico {
   importacao: Importacao | null;
   /** A recuperação aberta da queda (aguardando ou rodando), à parte da manual. */
   recuperacao_da_queda?: Importacao | null;
+  /**
+   * As mídias (áudio e imagem) do histórico deste número, com ou sem importação manual:
+   * `null` num campo é "não deu para ler", nunca "zero".
+   */
+  midias?: { pendentes: number | null; baixadas: number | null; indisponiveis: number | null } | null;
   analise?: {
     total: number;
     pending: number;
@@ -126,6 +131,8 @@ export function ChannelHistorico({ channelId }: { channelId: string }) {
   const daQueda = query.data?.data.recuperacao_da_queda ?? null;
   const analise = query.data?.data.analise ?? null;
   const previaAnalise = query.data?.data.previa_analise ?? null;
+  const midias = query.data?.data.midias ?? null;
+  const temMidias = !!midias && (midias.pendentes ?? 0) + (midias.baixadas ?? 0) + (midias.indisponiveis ?? 0) > 0;
 
   async function acao(corpo: Record<string, unknown>) {
     setBusy(true);
@@ -205,6 +212,15 @@ export function ChannelHistorico({ channelId }: { channelId: string }) {
   return (
     <div className="flex flex-col gap-1">
       {titulo}
+
+      {temMidias && midias && (
+        <p className="text-[11px] text-muted-foreground" data-testid="historico-midias">
+          {t("Áudios e imagens do histórico: {pendentes} aguardando, {baixadas} baixados, {indisponiveis} indisponíveis.")
+            .replace("{pendentes}", String(midias.pendentes ?? "?"))
+            .replace("{baixadas}", String(midias.baixadas ?? "?"))
+            .replace("{indisponiveis}", String(midias.indisponiveis ?? "?"))}
+        </p>
+      )}
 
       {daQueda && (
         <div className="flex flex-col gap-1 rounded-md border p-2">

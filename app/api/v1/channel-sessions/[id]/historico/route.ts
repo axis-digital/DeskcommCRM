@@ -221,6 +221,30 @@ async function lerHistorico(
       previaAnalise = lida.previa;
     }
   }
+  // Mídia do histórico (#87), POR CANAL e independente de haver importação manual: as pendentes
+  // são contadas ao vivo (índice parcial) e as baixadas/indisponíveis vêm do acumulado do canal
+  // (`historico_midia_canal`, que o cron e a rodada somam). Quem só pareou o número e tem o
+  // backfill rodando vê o progresso aqui. Falha numa leitura vira `null` naquele número, nunca 0:
+  // zero diria "não há trabalho" quando só não deu para ler.
+  const { count: pendentes, error: erroDasPendentes } = await db
+    .from("messages")
+    .select("id", { count: "exact", head: true })
+    .eq("organization_id", organizationId)
+    .eq("channel_session_id", id)
+    .eq("metadata->>media_status", "pendente")
+    .eq("metadata->>historico_importado", "true");
+  const { data: doCanal, error: erroDoCanal } = await db
+    .from("historico_midia_canal")
+    .select("baixadas, indisponiveis")
+    .eq("organization_id", organizationId)
+    .eq("channel_session_id", id)
+    .maybeSingle();
+  const acumulado = doCanal as { baixadas?: number | string | null; indisponiveis?: number | string | null } | null;
+  const midias = {
+    pendentes: erroDasPendentes ? null : (pendentes ?? 0),
+    baixadas: erroDoCanal ? null : Number(acumulado?.baixadas ?? 0),
+    indisponiveis: erroDoCanal ? null : Number(acumulado?.indisponiveis ?? 0),
+  };
   return ok(
     {
       guardar_historico: sessao.guardarHistorico,
@@ -228,6 +252,7 @@ async function lerHistorico(
       recuperacao_da_queda: daQueda ?? null,
       analise,
       previa_analise: previaAnalise,
+      midias,
     },
     { requestId },
   );

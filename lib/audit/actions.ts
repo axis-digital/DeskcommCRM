@@ -668,6 +668,10 @@ export const AUDIT_ACTIONS = [
   // as empresas deste servidor podiam ligar um banco de outro sistema?" só tem
   // resposta aqui.
   "platform.modulo_updated",
+  // O INTERRUPTOR da mídia do histórico importado (`platform_settings.historico_midia_ligada`,
+  // migration 9911): o freio manual de disco do administrador da instalação. Auditável porque
+  // "por que o histórico parou de baixar áudio e imagem?" só tem resposta aqui.
+  "platform.historico_midia_updated",
   // Um módulo opcional dado ou NEGADO a UMA empresa (linha em
   // `organization_modules`, migration 9416, issue #3868). A linha guarda o estado;
   // a pergunta "desde quando este cliente tem cobrança/banco externo?" — e,
