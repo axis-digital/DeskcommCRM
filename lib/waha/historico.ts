@@ -75,9 +75,37 @@ type ClienteDeHistorico = Pick<WahaClient, "listarChats" | "listarMensagensDoCha
 
 const TAMANHO_DA_PAGINA_DE_CHATS = 100;
 const TAMANHO_DA_PAGINA_DE_MENSAGENS = 200;
-const TAMANHO_DO_LOTE = 200;
+const TAMANHO_DO_LOTE = 100;
 const MAX_MENSAGENS_POR_CHAT = 20_000;
 const MAX_DIAS = 3650;
+
+/**
+ * FREIO POR LOTE. Sem ele, uma rodada despejava tudo o que o celular entregou
+ * (medido na Locktec, 2026-12-01: 31.776 mensagens em ~2 min, ~15 mil/min contra
+ * 5–50/min no uso normal) e o banco e o PostgREST do CRM inteiro ficavam sob
+ * carga — o atendimento das outras contas ficou lento.
+ *
+ * Depois de cada lote a rodada espera `FATOR_DA_PAUSA` vezes o tempo que o
+ * banco levou nele (entre o piso e o teto), e a espera acontece antes do
+ * PRÓXIMO lote — nunca depois do último da rodada. Vale também para lote só de
+ * duplicadas: `fn_importar_historico_wa` ainda resolve contato e conversa e faz
+ * duas consultas por linha antes de descartá-la. É um freio ADAPTATIVO: desacelera sozinho quando o
+ * banco já está ocupado. Dentro da faixa proporcional (lote de até
+ * `PAUSA_MAXIMA / FATOR` = 2,5 s) a importação ocupa o banco por no máximo
+ * 1/(1+FATOR) do tempo; acima disso a pausa fica no teto e a ocupação passa
+ * desse valor — o teto é uma escolha consciente para um lote lento não parar a
+ * rodada, e não uma garantia de ocupação.
+ */
+export const PAUSA_MINIMA_ENTRE_LOTES_MS = 300;
+export const PAUSA_MAXIMA_ENTRE_LOTES_MS = 5_000;
+export const FATOR_DA_PAUSA = 2;
+
+export function pausaAposLote(duracaoDoLoteMs: number): number {
+  const proporcional = Math.max(0, duracaoDoLoteMs) * FATOR_DA_PAUSA;
+  return Math.min(PAUSA_MAXIMA_ENTRE_LOTES_MS, Math.max(PAUSA_MINIMA_ENTRE_LOTES_MS, proporcional));
+}
+
+const esperarDeVerdade = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 
 /**
  * O GOWS não manda `type` e guarda o conteúdo em `_data.Message` (maiúsculo),
@@ -196,7 +224,13 @@ async function gravarLote(
  * conversa conta e segue; falha do BANCO aborta (é sistêmica, não de um chat).
  */
 export async function importarHistoricoDaSessao(
-  deps: { admin: SupabaseClient; client: ClienteDeHistorico },
+  deps: {
+    admin: SupabaseClient;
+    client: ClienteDeHistorico;
+    /** Só para teste: a espera do freio e o relógio que mede o tempo do lote. */
+    esperar?: (ms: number) => Promise<void>;
+    relogio?: () => number;
+  },
   sessao: SessaoParaImportar,
   opts: { dias: number; agora?: Date },
 ): Promise<ResultadoDaImportacao> {
@@ -212,13 +246,25 @@ export async function importarHistoricoDaSessao(
   };
   let lote: LinhaDeHistorico[] = [];
 
+  const esperar = deps.esperar ?? esperarDeVerdade;
+  const relogio = deps.relogio ?? Date.now;
+
+  // A pausa do lote anterior é paga aqui, antes de gravar o próximo: assim o
+  // último lote da rodada nunca espera ninguém.
+  let pausaPendenteMs = 0;
   const descarregar = async () => {
     if (lote.length === 0) return;
+    if (pausaPendenteMs > 0) {
+      await esperar(pausaPendenteMs);
+      pausaPendenteMs = 0;
+    }
+    const inicio = relogio();
     const r = await gravarLote(deps.admin, sessao, lote);
     lote = [];
     total.inseridas += r.inseridas;
     total.duplicadas += r.duplicadas;
     total.ignoradas += r.ignoradas;
+    pausaPendenteMs = pausaAposLote(relogio() - inicio);
   };
 
   for (let offset = 0; ; offset += TAMANHO_DA_PAGINA_DE_CHATS) {
@@ -304,7 +350,7 @@ export async function importarEmRodadas(
   dias: number,
   ritmo: RitmoDasRodadas = RITMO_PADRAO,
 ): Promise<{ rodadas: number; inseridas: number }> {
-  const esperar = deps.esperar ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
+  const esperar = deps.esperar ?? esperarDeVerdade;
   let quietas = 0;
   let inseridas = 0;
   let rodadas = 0;
