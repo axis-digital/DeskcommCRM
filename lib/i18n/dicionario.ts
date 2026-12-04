@@ -24096,6 +24096,7 @@ export const DICIONARIO: Traducoes = {
   "Outros": { es: "Otros" },
   "Informações, suporte e financeiro acompanhados até a resolução, fora do funil de vendas.": {
     es: "Información, soporte y finanzas acompañados hasta la resolución, fuera del embudo de ventas.",
+  },
   "Teto de respostas da IA para visitante anônimo": { es: "Límite de respuestas de la IA para visitante anónimo" },
   "Quantas respostas da IA por conversa": { es: "¿Cuántas respuestas de la IA por conversación?" },
   "Depois desse número a IA para de responder e a conversa fica para a equipe. Quem deixa telefone ou e-mail sai deste limite.": {

@@ -1,7 +1,7 @@
 "use client";
 
 import { useQuery } from "@tanstack/react-query";
-import { CircleAlert } from "lucide-react";
+import { WarningCircle } from "@/lib/ui/icons";
 import Link from "next/link";
 
 import { useAuth } from "@/hooks/auth/AuthProvider";
@@ -44,7 +44,7 @@ export function SaldoDaIaBanner() {
       )}
     >
       <div className="flex min-w-0 items-start gap-2">
-        <CircleAlert aria-hidden className="mt-0.5 size-4 shrink-0" />
+        <WarningCircle aria-hidden className="mt-0.5 size-4 shrink-0" />
         <span className="break-words">
           <strong>{atendimento
             ? t("Saldo insuficiente para o atendimento automático")

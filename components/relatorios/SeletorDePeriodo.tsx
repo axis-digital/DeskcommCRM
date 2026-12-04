@@ -9,7 +9,7 @@
  * As datas são strings AAAA-MM-DD na parede da empresa, como a rota recebe; o
  * calendário calcula tudo em UTC para o fuso do navegador nunca mudar o dia.
  */
-import { CalendarDays, ChevronLeft, ChevronRight } from "lucide-react";
+import { CalendarDots, CaretLeft, CaretRight } from "@/lib/ui/icons";
 import { useMemo, useState } from "react";
 
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
@@ -118,7 +118,7 @@ export function SeletorDePeriodo({
           <span>
             {dataCurta(periodo.de)} - {dataCurta(periodo.ate)}
           </span>
-          <CalendarDays className="size-4 text-text-muted" aria-hidden />
+          <CalendarDots className="size-4 text-text-muted" aria-hidden />
         </button>
       </PopoverTrigger>
       <PopoverContent align="start" className="flex w-auto gap-4 p-3 max-sm:flex-col">
@@ -147,7 +147,7 @@ export function SeletorDePeriodo({
               onClick={() => setMes((m) => somarMeses(m, -1))}
               className="rounded-md p-1 hover:bg-surface-elevated"
             >
-              <ChevronLeft className="size-4" aria-hidden />
+              <CaretLeft className="size-4" aria-hidden />
             </button>
             <span className="inline-block text-sm font-medium first-letter:uppercase">{nomeDoMes.format(new Date(`${mes}-01T00:00:00Z`))}</span>
             <button
@@ -156,7 +156,7 @@ export function SeletorDePeriodo({
               onClick={() => setMes((m) => somarMeses(m, 1))}
               className="rounded-md p-1 hover:bg-surface-elevated"
             >
-              <ChevronRight className="size-4" aria-hidden />
+              <CaretRight className="size-4" aria-hidden />
             </button>
           </div>
           <div className="grid grid-cols-7 gap-0.5 text-center text-xs">

@@ -257,7 +257,7 @@ export async function estamparOrigemDaPagina(
     inferencia?: { inferidaPor: "horario"; sourceAnterior: string | null };
   } = {},
 ): Promise<boolean> {
-  const fbc = inferencia
+  const fbc = opcoes.inferencia
     ? null
     : fbcDoCliqueDaPagina(origem.utm.fbclid, origem.cliqueEm ?? origem.capturadaEm);
   const { error } = await admin.rpc("fn_estampar_atribuicao_de_anuncio", {

@@ -430,7 +430,6 @@ export function makeDb(opts: DbOpts = {}): Registro {
 
   function builder(table: string) {
     const filtros: Array<[string, unknown]> = [];
-    const nulos: string[] = [];
     /**
      * `.gte(col, valor)` / `.lte(col, valor)` — recorte por DATA, o que a taxa
      * histórica por etapa (#1753) usa para dizer de QUAL período é o número.

@@ -26,6 +26,7 @@ import {
   Calendar as CalendarLucide,
   CalendarCheck as CalendarCheckLucide,
   CalendarDays as CalendarDaysLucide,
+  CircleAlert as CircleAlertLucide,
   CalendarPlus as CalendarPlusLucide,
   CalendarX as CalendarXLucide,
   ChartBar as ChartBarLucide,
@@ -277,6 +278,7 @@ export const Tray = Inbox;
 export const CheckCircle = /* @__PURE__ */ axisIcon(CircleCheckLucide, "CheckCircle");
 export const Warning = /* @__PURE__ */ axisIcon(TriangleAlertLucide, "Warning");
 export const WarningOctagon = /* @__PURE__ */ axisIcon(OctagonAlertLucide, "WarningOctagon");
+export const WarningCircle = /* @__PURE__ */ axisIcon(CircleAlertLucide, "WarningCircle");
 export const Info = /* @__PURE__ */ axisIcon(InfoLucide, "Info");
 export const CircleNotch = /* @__PURE__ */ axisIcon(LoaderCircleLucide, "CircleNotch");
 export const Eye = /* @__PURE__ */ axisIcon(EyeLucide, "Eye");
