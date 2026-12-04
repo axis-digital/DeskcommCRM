@@ -344,6 +344,28 @@ describe("#4191 — negócio NÃO comercial fora da conta comercial", () => {
     expect(JSON.stringify(relatorio.conversao.etapas)).not.toContain("golpe");
   });
 
+  it("negócio não comercial ANTIGO (fora de `leads`) sai pelo id e a passagem dele não mede conversão", () => {
+    // Criado antes da janela e ainda aberto: a leitura por janela não o traz em `leads`,
+    // mas a passagem de etapa dele cai dentro dela. A rota o acha por id e o passa aqui.
+    const relatorio = montarRelatorioDeFunil({
+      janela: JANELA,
+      etapas: ETAPAS,
+      funis: FUNIS,
+      leads: [lead({ id: "comercial" })],
+      atividades: [
+        passagem("comercial", "A", "B", "2026-09-12T12:00:00.000Z"),
+        passagem("antigo", "A", "B", "2026-09-13T12:00:00.000Z"),
+      ],
+      idsNaoComerciais: ["antigo"],
+    });
+    const a = linha(relatorio, "A");
+    expect(a.entraram).toBe(1);
+    expect(a.passaram).toBe(1);
+    // Mesma amostra do caso sem o antigo: 2 entradas de etapa, ambas do negócio comercial.
+    expect(relatorio.conversao.amostra).toBe(2);
+    expect(JSON.stringify(relatorio.conversao.etapas)).not.toContain("antigo");
+  });
+
   it("não aparece na matriz de origem e o relatório DIZ que os classificados ficam fora", () => {
     const relatorio = montarRelatorioDeFunil({
       janela: JANELA,

@@ -483,6 +483,11 @@ export function montarRelatorioDeFunil(entrada: {
   leads: readonly LeadDaJanela[];
   etapas: readonly EtapaReferencia[];
   funis?: readonly FunilReferencia[];
+  /**
+   * Ids de negócios não comerciais que a leitura por janela NÃO trouxe em `leads` (criados
+   * antes da janela e só movidos dentro dela). A rota os acha por id de atividade.
+   */
+  idsNaoComerciais?: readonly string[];
 }): RelatorioDeFunil {
   const { janela, etapas } = entrada;
   // #4191 — NEGÓCIO NÃO COMERCIAL FORA DA CONTA COMERCIAL.
@@ -494,14 +499,14 @@ export function montarRelatorioDeFunil(entrada: {
   // saem junto, pelo id: uma passagem de etapa registrada antes da
   // classificação não pode continuar medindo conversão depois dela.
   //
-  // Limite declarado: a leitura da rota traz os negócios criados ou encerrados
-  // na janela; um negócio não comercial mais ANTIGO que só se moveu na janela
-  // não está em `leads`, e a passagem dele continua contando. Fechar isso pede
-  // ler a coluna por id de atividade — consulta nova, e a issue não pede.
+  // Um negócio não comercial mais ANTIGO que só se moveu na janela não está em
+  // `leads` (a leitura traz criados ou encerrados na janela). A rota lê esses por id
+  // de atividade e os entrega em `idsNaoComerciais`, para a passagem dele também sair.
   const leads = apenasComerciais(entrada.leads);
-  const idsNaoComerciais = new Set(
-    entrada.leads.filter((l) => ehNaoComercial(l)).map((l) => l.id),
-  );
+  const idsNaoComerciais = new Set([
+    ...entrada.leads.filter((l) => ehNaoComercial(l)).map((l) => l.id),
+    ...(entrada.idsNaoComerciais ?? []),
+  ]);
   const atividades = entrada.atividades.filter((a) => !idsNaoComerciais.has(a.lead_id));
   const funis = entrada.funis ?? [];
   const conversao = calcularConversao(atividades, leads, etapas, janela);

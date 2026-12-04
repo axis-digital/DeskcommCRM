@@ -51,7 +51,7 @@ import {
 } from "@/lib/metrics/funil";
 import { moedaDaOrganizacao } from "@/lib/metrics/moeda-da-organizacao";
 import { separarValoresDoPeriodo } from "@/lib/metrics/valores-do-periodo";
-import { lerPaginado } from "@/lib/supabase/pagina";
+import { lerPaginado, lerPaginadoEmLotes } from "@/lib/supabase/pagina";
 
 export const dynamic = "force-dynamic";
 
@@ -303,12 +303,33 @@ export async function GET(req: NextRequest): Promise<Response> {
     }>
   ).map((f) => ({ id: f.id, nome: f.name, posicao: Number(f.position) }));
 
+  // #4191 — negócio não comercial ANTIGO: criado antes da janela e só movido dentro dela.
+  // Ele não está em `leads` (criados/encerrados na janela), mas a passagem de etapa dele
+  // está em `atividades`. Acha-se por id, no banco, só entre os ids que a leitura não trouxe.
+  const idsSemLeitura = [...new Set(atividades.map((a) => a.lead_id))].filter((id) => !porId.has(id));
+  const antigosNaoComerciais = await lerPaginadoEmLotes<{ id: string }>(idsSemLeitura, (lote, inicio, fim, contar) =>
+    supabase
+      .from("crm_leads")
+      .select("id", contar ? { count: "exact" } : undefined)
+      .eq("organization_id", orgId)
+      .in("id", lote)
+      .not("nao_comercial_em", "is", null)
+      .order("id", { ascending: true })
+      .range(inicio, fim),
+  );
+  if (antigosNaoComerciais.erro) {
+    return fail("internal_error", `crm_leads: não comerciais antigos: ${antigosNaoComerciais.erro}`, 500, {
+      requestId,
+    });
+  }
+
   const relatorio = montarRelatorioDeFunil({
     janela: { from: de, to: ate },
     atividades,
     leads,
     etapas,
     funis,
+    idsNaoComerciais: antigosNaoComerciais.linhas.map((l) => l.id),
   });
 
   const contraMetrica = lerContraMetrica(
