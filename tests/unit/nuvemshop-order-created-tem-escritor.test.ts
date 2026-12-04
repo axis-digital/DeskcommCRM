@@ -99,6 +99,8 @@ function clienteFalso() {
   return {
     from(tabela: string) {
       const filtros: Array<[string, unknown]> = [];
+      // `.not(col, "is", null)` — `col IS NOT NULL`, como a busca do fork (acharContatoDaLoja) pede.
+      const naoNulos: string[] = [];
       const linhasDaTabela = () =>
         tabela === "contacts" ? contacts : tabela === "orders" ? orders : [];
       const q: Record<string, unknown> = {
@@ -107,13 +109,19 @@ function clienteFalso() {
           filtros.push([coluna, valor]);
           return q;
         },
+        not(coluna: string, op: string, valor: unknown) {
+          if (op !== "is" || valor !== null) throw new Error(`dublê: .not(${op}) não suportado`);
+          naoNulos.push(coluna);
+          return q;
+        },
         maybeSingle: async () => {
           if (tabela === "tenant_integrations") {
             return { data: integracaoDaLoja, error: null };
           }
           const achada =
             (linhasDaTabela() as Linha[]).find((l) =>
-              filtros.every(([coluna, valor]) => valorDaColuna(l, coluna) === valor),
+              filtros.every(([coluna, valor]) => valorDaColuna(l, coluna) === valor) &&
+                naoNulos.every((coluna) => valorDaColuna(l, coluna) != null),
             ) ?? null;
           return { data: achada, error: null };
         },

@@ -52,6 +52,13 @@ import { TEXTOS_AVISOS_DA_CENTRAL } from "./avisos-da-central";
 type Traducoes = Record<string, Partial<Record<Exclude<Idioma, "pt-BR">, string>>>;
 
 export const DICIONARIO: Traducoes = {
+  // Rótulos das etapas do GA4 (fork Axis, migration 9002): saem de EVENTOS_DE_ETAPA_DO_GA4.
+  "Lead gerado": { es: "Lead generado" },
+  "Lead em atendimento": { es: "Lead en atención" },
+  "Viu o produto": { es: "Vio el producto" },
+  "Vai levar (carrinho)": { es: "Lo va a llevar (carrito)" },
+  "Agendou": { es: "Agendó" },
+  "Não comprou (lead perdido)": { es: "No compró (lead perdido)" },
   "Transcrever": { es: "Transcribir" },
   "Não foi possível pedir a transcrição agora. Tente novamente.": { es: "No fue posible solicitar la transcripción ahora. Inténtalo de nuevo." },
   "Não foi possível transcrever este áudio.": { es: "No fue posible transcribir este audio." },
