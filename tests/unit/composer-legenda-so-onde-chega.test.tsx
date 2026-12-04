@@ -21,7 +21,7 @@ import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-const sendMock = vi.fn();
+const sendMock = vi.fn().mockResolvedValue(undefined);
 const enviarMock = vi.fn();
 const uploadMock = vi.fn();
 const getMock = vi.fn();
@@ -71,7 +71,7 @@ const RECURSOS = [
 ];
 
 vi.mock("@/hooks/inbox/useSendMessage", () => ({
-  useSendMessage: () => ({ mutate: sendMock, isPending: false }),
+  useSendMessage: () => ({ mutate: sendMock, mutateAsync: sendMock, isPending: false }),
 }));
 // A resposta com anexo sai pela bolha otimista (`useEnviosDeMidia`), não por
 // `useSendMessage.mutate`: o espião de "o que saiu" é o `enviar` dela.
@@ -116,7 +116,7 @@ function renderComposer() {
   );
 }
 
-/** O que cada `send.mutate` levou, na ordem: o tipo do anexo e o `body`. */
+/** O que cada envio levou, na ordem: o tipo do anexo e o `body`. */
 function enviados() {
   return enviarMock.mock.calls.map(([dados]) => {
     const { arquivo, legenda } = dados as { arquivo: File; legenda: string };
@@ -142,9 +142,6 @@ beforeEach(() => {
   });
   vi.stubGlobal("fetch", fetchMock);
   uploadMock.mockImplementation(uploadFile);
-  sendMock.mockImplementation((_dados: unknown, opcoes?: { onSuccess?: () => void }) => {
-    opcoes?.onSuccess?.();
-  });
 });
 
 describe("Composer: a legenda vai só com o anexo que a leva (#3151)", () => {

@@ -44,15 +44,22 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { canalQueReportaConversao } from "@/lib/channels/conversao-pelo-canal";
 import type { ChannelConversionInput, ChannelConversionResult } from "@/lib/channels/types";
 import type { EventHandler, EventRow, HandlerResult } from "@/lib/event-log/dispatcher";
-import { lerCredencial } from "@/lib/plataformas-de-anuncio/credenciais";
+import { lerCredencial, type DestinoGoogle } from "@/lib/plataformas-de-anuncio/credenciais";
 import { transporteDe, ehPlataformaConhecida } from "@/lib/plataformas-de-anuncio/registry";
 import type {
   ConversaoOffline,
   NomeDoEvento,
   ResultadoDeEnvio,
+  ApiDeConversaoGoogle,
 } from "@/lib/plataformas-de-anuncio/types";
 import { createAdminClient } from "@/lib/supabase/admin";
-import { lerAtribuicao } from "./leitura-da-atribuicao";
+import {
+  lerAtribuicao,
+  lerAtribuicaoDaVenda,
+  haOutraContaGoogle,
+  motivoDeContaDaEtapaGoogle,
+  type LeituraDeAtribuicao,
+} from "./leitura-da-atribuicao";
 import { lerValorDaConversa } from "./valor-da-conversa";
 import { lerVendaPeloCanal } from "./venda-pelo-canal";
 import { ehEventoDeEtapa } from "./regras-google";
@@ -70,6 +77,7 @@ import {
   plataformaSemOrigemDoEvento,
   reportarVendaSemOrigem,
 } from "./reportar-sem-origem";
+import { listarDestinosVendaGoogle, selecionarDestinoVendaGoogle } from "./destinos-venda-google";
 
 const CONSUMER_KEY = "conversoes.venda";
 
@@ -92,6 +100,8 @@ export interface EventoDeEtapa {
   evento?: NomeDoEvento;
   googleActionId?: string;
   eventoMeta?: string;
+  destinoGoogle?: DestinoGoogle;
+  googleDestinationExplicit?: boolean;
 }
 
 /**
@@ -124,14 +134,24 @@ export async function processarConversao(
   if (!row.entity_id) return ok("skipped", "sem_entidade");
 
   const admin = createAdminClient();
+  const etapaGoogle = qualificacao !== undefined && !qualificacao.eventoMeta;
 
   // ⚠️ Filtro de organização junto do id: o client é service-role e bypassa RLS.
-  const { data, error } = await admin
+  const campos = "id, status, value_cents, currency, closed_at, contact_id, source_metadata";
+  const { data: lead, error } = await admin
     .from("crm_leads")
-    .select("id, status, value_cents, currency, closed_at, contact_id")
+    .select(campos)
     .eq("id", row.entity_id)
     .eq("organization_id", row.organization_id)
-    .maybeSingle();
+    .maybeSingle<{
+      id: string;
+      status: string;
+      value_cents: number | null;
+      currency: string | null;
+      closed_at: string | null;
+      contact_id: string | null;
+      source_metadata?: unknown;
+    }>();
 
   if (error) {
     // Erro de leitura é transitório por natureza (rede/banco). Marcar `error`
@@ -143,16 +163,7 @@ export async function processarConversao(
       detail: `leitura do lead falhou: ${error.message}`,
     };
   }
-  if (!data) return ok("skipped", "lead_inexistente");
-
-  const lead = data as {
-    id: string;
-    status: string;
-    value_cents: number | null;
-    currency: string | null;
-    closed_at: string | null;
-    contact_id: string | null;
-  };
+  if (!lead) return ok("skipped", "lead_inexistente");
 
   const plataformaDoReenvioSemOrigem =
     row.event_type === "ad_conversion.retry_requested"
@@ -171,25 +182,64 @@ export async function processarConversao(
     return ok("skipped", "ja_enviada");
   }
 
-  const leitura =
+  const leitura: LeituraDeAtribuicao =
     registro?.remote_request_id && ehPlataformaConhecida(registro.platform)
       ? {
-          temAtribuicao: true as const,
+          temAtribuicao: true,
           atribuicao: { plataforma: registro.platform, cliqueDeOrigem: "", telefone: null },
         }
-      : await lerAtribuicao(admin, row.organization_id, lead.contact_id);
-  if (!leitura.temAtribuicao) {
-    // Sem anúncio nem clique: a venda só sai pelo fallback, e só com o opt-in
-    // da organização (9002). Sem ele, o comportamento é o de sempre.
-    if (leitura.motivo === "sem_atribuicao" && !qualificacao && EVENTO === "Purchase")
+      : !qualificacao
+        ? await lerAtribuicaoDaVenda(admin, row.organization_id, lead.contact_id, lead)
+        : await lerAtribuicao(
+            admin,
+            row.organization_id,
+            lead.contact_id,
+            etapaGoogle ? lead : undefined,
+          );
+  const origemGoogleAlterada =
+    registro?.platform === "google_ads" &&
+    Boolean(registro.google_customer_id) &&
+    leitura.temAtribuicao &&
+    leitura.atribuicao.plataforma !== "google_ads";
+  if (!leitura.temAtribuicao || origemGoogleAlterada) {
+    // Fork Axis — sem anúncio nem clique: a venda só sai pelo fallback, e só
+    // com o opt-in da organização (9002). Sem ele, o comportamento é o de sempre.
+    if (
+      !leitura.temAtribuicao &&
+      leitura.motivo === "sem_atribuicao" &&
+      !qualificacao &&
+      EVENTO === "Purchase"
+    )
       return reportarSemOrigem(admin, row, lead);
-    return ok("skipped", leitura.motivo);
+    const motivo = leitura.temAtribuicao ? "origem_google_do_negocio_ausente" : leitura.motivo;
+    if (motivo === "origem_google_do_negocio_ausente")
+      await registraEnvio(admin, {
+        organizationId: row.organization_id,
+        leadId: lead.id,
+        plataforma: "google_ads",
+        evento: EVENTO,
+        eventoId: `${lead.id}:${EVENTO}`,
+        status: "skipped",
+        motivo,
+        valorCentavos: registro?.value_cents,
+        moeda: registro?.currency,
+      });
+    return ok("skipped", motivo);
   }
 
-  const { plataforma, cliqueDeOrigem, telefone } = leitura.atribuicao;
-  // Se a venda já foi reportada SEM origem a esta plataforma, a atribuição que
-  // apareceu depois não pode contá-la de novo: o `Purchase` duplicaria a venda
-  // no otimizador. O registro sem origem é a prova de envio.
+  const {
+    plataforma,
+    cliqueDeOrigem,
+    telefone,
+    identidadeDoNavegador,
+    identificadoresGoogle,
+    contaGoogleDoClique,
+    googleDoContatoLegado,
+  } = leitura.atribuicao;
+  const vendaGoogle = !qualificacao && plataforma === "google_ads";
+  // Fork Axis — se a venda já foi reportada SEM origem a esta plataforma, a
+  // atribuição que apareceu depois não pode contá-la de novo: o `Purchase`
+  // duplicaria a venda no otimizador. O registro sem origem é a prova de envio.
   if (!qualificacao && EVENTO === "Purchase") {
     const semOrigem = await lerRegistro(
       admin,
@@ -199,15 +249,6 @@ export async function processarConversao(
     );
     if (semOrigem?.status === "sent") return ok("skipped", "ja_enviada_sem_origem");
   }
-  // Presente só na captura de PÁGINA (formulário): o ramo do protocolo
-  // pendente monta a atribuição sem identidade de navegador, e o `in` cobre o
-  // tipo sem inventar campo.
-  const identidadeDoNavegador =
-    "identidadeDoNavegador" in leitura.atribuicao ? leitura.atribuicao.identidadeDoNavegador : undefined;
-  const identificadoresGoogle =
-    "identificadoresGoogle" in leitura.atribuicao
-      ? leitura.atribuicao.identificadoresGoogle
-      : undefined;
   // A regra de etapa é de UMA plataforma: o lead que veio da outra não é dela.
   // Sai sem linha no livro-razão — não há pendência, havia nada a reportar.
   if (qualificacao && !qualificacao.eventoMeta && plataforma !== "google_ads")
@@ -221,6 +262,21 @@ export async function processarConversao(
   let moedaDaVenda: string | null = lead.currency;
   /** De onde veio o valor (ou por que faltou), quando ele foi lido da conversa. */
   let detalheDoValor: string | null = null;
+  // Credenciais são substituíveis; a identidade do envio não. Protocolos
+  // antigos sem retrato continuam no destino global, sem inferir pela regra.
+  let destinoGoogle = registro?.google_customer_id
+    ? {
+        customerId: registro.google_customer_id,
+        loginCustomerId: registro.google_login_customer_id ?? null,
+      }
+    : qualificacao?.destinoGoogle;
+  let apiGoogle: ApiDeConversaoGoogle | undefined = registro?.google_api ?? undefined;
+  let destinoExplicito =
+    registro?.google_destination_explicit ?? qualificacao?.googleDestinationExplicit ?? false;
+  let acaoDoGoogle = registro?.google_action_id ?? qualificacao?.googleActionId;
+  let ocorridoEmVenda =
+    registro?.event_occurred_at ?? lead.closed_at ?? row.created_at ?? new Date().toISOString();
+  let destinoVendaValidado = Boolean(registro?.google_customer_id);
 
   const registra = (
     status: "sent" | "skipped" | "error",
@@ -242,11 +298,21 @@ export async function processarConversao(
         : registro?.remote_request_id
           ? registro.value_cents
           : valorDaVenda,
-      ...(qualificacao
+      ...(qualificacao || (vendaGoogle && destinoVendaValidado)
         ? {
-            ocorridoEm: registro?.event_occurred_at ?? qualificacao.ocorridoEm,
-            googleActionId: registro?.google_action_id ?? qualificacao.googleActionId,
-            metaEventName: registro?.meta_event_name ?? qualificacao.eventoMeta,
+            ocorridoEm: qualificacao
+              ? (registro?.event_occurred_at ?? qualificacao.ocorridoEm)
+              : ocorridoEmVenda,
+            googleActionId: acaoDoGoogle,
+            metaEventName: registro?.meta_event_name ?? qualificacao?.eventoMeta,
+            ...(!registro?.remote_request_id && destinoGoogle
+              ? {
+                  googleCustomerId: destinoGoogle.customerId,
+                  googleLoginCustomerId: destinoGoogle.loginCustomerId,
+                  googleApi: apiGoogle,
+                  googleDestinationExplicit: destinoExplicito,
+                }
+              : {}),
           }
         : {}),
       moeda: registro?.remote_request_id ? registro.currency : moedaDaVenda,
@@ -254,6 +320,42 @@ export async function processarConversao(
       protocolo,
       solicitadoEm,
     });
+
+  if (vendaGoogle && !registro?.remote_request_id) {
+    const destinos = await listarDestinosVendaGoogle(admin, row.organization_id);
+    if (googleDoContatoLegado && destinos.length > 0) {
+      await registra("skipped", "origem_google_do_negocio_ausente");
+      return ok("skipped", "origem_google_do_negocio_ausente");
+    }
+    const conta = registro?.google_customer_id ?? contaGoogleDoClique;
+    const configurado = destinos.find((destino) => destino.googleCustomerId === conta);
+    if (
+      (configurado && !configurado.enabled) ||
+      (registro?.google_destination_explicit && !configurado)
+    ) {
+      await registra("skipped", "destino_google_venda_pausado");
+      return ok("skipped", "destino_google_venda_pausado");
+    }
+    // O retrato de uma tentativa anterior vence a configuração atual.
+    if (!registro?.google_customer_id) {
+      const selecionado = selecionarDestinoVendaGoogle(destinos, contaGoogleDoClique);
+      if (selecionado) {
+        if (
+          row.event_type !== "ad_conversion.retry_requested" &&
+          Date.parse(ocorridoEmVenda) < Date.parse(selecionado.configuredAt)
+        ) {
+          await registra("skipped", "anterior_a_configuracao");
+          return ok("skipped", "anterior_a_configuracao");
+        }
+        destinoGoogle = {
+          customerId: selecionado.googleCustomerId,
+          loginCustomerId: selecionado.googleLoginCustomerId,
+        };
+        acaoDoGoogle = selecionado.googleActionId;
+        destinoExplicito = true;
+      }
+    }
+  }
 
   const transporte = transporteDe(plataforma);
   if (!transporte) {
@@ -317,7 +419,8 @@ export async function processarConversao(
   }
 
   const credencial = await lerCredencial(admin, row.organization_id, plataforma, {
-    exigirAcaoDeVenda: !qualificacao,
+    exigirAcaoDeVenda: !qualificacao && !acaoDoGoogle,
+    ...((etapaGoogle || vendaGoogle) && destinoGoogle ? { destinoGoogle } : {}),
   });
   if (!credencial.ok) {
     if (credencial.motivo === "leitura_indisponivel")
@@ -429,6 +532,13 @@ export async function processarConversao(
   }
 
   if (valorPodeVirDaConversa) await lerOValorNaConversa();
+  if ((etapaGoogle || vendaGoogle) && credencial.credencial.google) {
+    const google = credencial.credencial.google;
+    if (apiGoogle) google.api = apiGoogle;
+    else apiGoogle = google.api ?? "google_ads";
+    destinoGoogle = { customerId: google.customerId, loginCustomerId: google.loginCustomerId };
+    acaoDoGoogle ??= google.conversionActionId;
+  }
   // O modo de valor é do Google (0436). A Meta exige valor na compra sempre —
   // agora que a decisão dela também passa por aqui, a plataforma é explícita.
   const modoDeValor =
@@ -441,27 +551,108 @@ export async function processarConversao(
   }
   if (!qualificacao && modoDeValor === "nunca") valorDaVenda = null;
 
-  const acaoDoGoogle = registro?.google_action_id ?? qualificacao?.googleActionId;
-  if (qualificacao && acaoDoGoogle && credencial.credencial.google) {
+  if (plataforma === "google_ads") {
+    if (registro?.remote_request_id) {
+      // O Data Manager confere a conta e a ação do protocolo. Nunca reenviar em seu lugar.
+      if (!transporte.consultar) throw new Error("Consulta do protocolo do Google indisponível.");
+    } else {
+      if (
+        googleDoContatoLegado &&
+        (await haOutraContaGoogle(
+          admin,
+          row.organization_id,
+          credencial.credencial.google!.customerId,
+        ))
+      ) {
+        await registra("skipped", "origem_google_do_negocio_ausente");
+        return ok("skipped", "origem_google_do_negocio_ausente");
+      }
+      const motivo = await motivoDeContaDaEtapaGoogle(
+        admin,
+        row.organization_id,
+        contaGoogleDoClique,
+        credencial.credencial.google?.customerId,
+        destinoExplicito,
+      );
+      if (motivo) {
+        await registra("skipped", motivo);
+        return ok("skipped", motivo);
+      }
+      if (vendaGoogle) destinoVendaValidado = true;
+    }
+  }
+
+  if (acaoDoGoogle && credencial.credencial.google) {
     credencial.credencial.google.conversionActionId = acaoDoGoogle;
   }
-  if (qualificacao && !registro?.event_occurred_at) {
+  if (
+    (qualificacao && !registro?.event_occurred_at) ||
+    (plataforma === "google_ads" &&
+      (!registro?.event_occurred_at ||
+        !registro?.google_action_id ||
+        !registro?.google_customer_id ||
+        !registro?.google_api) &&
+      !registro?.remote_request_id)
+  ) {
     await registra("skipped", "nova_tentativa_agendada");
     // O primeiro snapshot vence também quando dois movimentos concorrem.
     const salvo = await lerRegistro(admin, row.organization_id, lead.id, EVENTO);
-    if (qualificacao.eventoMeta) {
+    if (salvo?.status === "sent") return ok("skipped", "ja_enviada");
+    if (salvo?.remote_request_id) {
+      // Outra execução já fez o POST. A próxima rodada relê a credencial e
+      // consulta o protocolo original, sem sobrescrever seu valor ou destino.
+      return {
+        consumer_key: CONSUMER_KEY,
+        status: "retry",
+        retry_at: new Date(Date.now() + ESPERA_PADRAO_MS).toISOString(),
+        detail: "Protocolo recebido por outra execução. Consulta agendada.",
+      };
+    }
+    if (qualificacao?.eventoMeta) {
       if (!salvo?.event_occurred_at || !salvo.meta_event_name)
         throw new Error("Snapshot do evento de etapa ausente.");
       qualificacao = { ocorridoEm: salvo.event_occurred_at, eventoMeta: salvo.meta_event_name };
     } else {
       if (!salvo?.event_occurred_at || !salvo.google_action_id)
         throw new Error("Snapshot da qualificação ausente.");
-      qualificacao = {
-        ocorridoEm: salvo.event_occurred_at,
-        googleActionId: salvo.google_action_id,
-      };
+      if (qualificacao)
+        qualificacao = {
+          ocorridoEm: salvo.event_occurred_at,
+          googleActionId: salvo.google_action_id,
+        };
+      else ocorridoEmVenda = salvo.event_occurred_at;
+      acaoDoGoogle = salvo.google_action_id;
       if (credencial.credencial.google)
         credencial.credencial.google.conversionActionId = salvo.google_action_id;
+      if (
+        credencial.credencial.google &&
+        (!salvo.google_customer_id ||
+          !salvo.google_api ||
+          salvo.google_destination_explicit == null)
+      )
+        throw new Error("Destino da qualificação não persistido antes do envio.");
+      if (salvo.google_customer_id && salvo.google_api && credencial.credencial.google) {
+        destinoGoogle = {
+          customerId: salvo.google_customer_id,
+          loginCustomerId: salvo.google_login_customer_id ?? null,
+        };
+        apiGoogle = salvo.google_api;
+        destinoExplicito = salvo.google_destination_explicit === true;
+        Object.assign(credencial.credencial.google, destinoGoogle, { api: apiGoogle });
+        credencial.credencial.datasetId = destinoGoogle.customerId;
+        // Uma execução concorrente pode ter gravado primeiro outro retrato.
+        const motivo = await motivoDeContaDaEtapaGoogle(
+          admin,
+          row.organization_id,
+          contaGoogleDoClique,
+          destinoGoogle.customerId,
+          destinoExplicito,
+        );
+        if (motivo) {
+          await registra("skipped", motivo);
+          return ok("skipped", motivo);
+        }
+      }
     }
   }
 
@@ -477,7 +668,7 @@ export async function processarConversao(
     ocorridoEm: new Date(
       qualificacao
         ? (registro?.event_occurred_at ?? qualificacao.ocorridoEm)
-        : (lead.closed_at ?? row.created_at ?? Date.now()),
+        : (ocorridoEmVenda ?? Date.now()),
     ),
     cliqueDeOrigem,
     identidadeDoNavegador,
