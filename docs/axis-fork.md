@@ -28,6 +28,7 @@ git diff --name-only --diff-filter=A <sha7> origin/main -- supabase/migrations |
 | `hostgator-setup-kit/_common.sh`, `install.sh` | `COMPOSE_EXTRA_FILES` (overrides locais acrescentados em todo `docker compose` do kit). |
 | `scripts/axis-sync-upstream.sh` | Sync com o upstream (ver abaixo). |
 | `docs/brand/axis/` | Logo e símbolo oficiais (SVG + PNG prontos para subir em `/admin/marca`). |
+| `components/ai/AgentEditor.tsx` (cabeçalho, 2 linhas de classe) | `flex-wrap` + `min-w-0` para o título e «Descartar»/«Salvar» caberem a 320 px (o spec `guardrails-cabem-na-tela.spec.ts` da upstream v1.133.0 reprova sem isso). **No merge do upstream:** se ela mexer nesse cabeçalho, manter o `flex-wrap`; se ela mesma corrigir, descartar a nossa e remover esta linha. |
 
 ## Receber atualização do upstream
 
