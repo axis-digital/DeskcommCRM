@@ -127,6 +127,17 @@ function fakeSupabase(dados: Record<string, Linha[]>, rpc: Resposta, erroEm?: st
         );
         return builder;
       };
+      builder.in = (coluna: string, valores: unknown[]) => {
+        registro.filtros.push([`${coluna} in`, valores]);
+        filtros.push((l) => valores.includes(l[coluna]));
+        return builder;
+      };
+      builder.not = (coluna: string, operador: string, valor: unknown) => {
+        registro.filtros.push([`${coluna} not ${operador}`, valor]);
+        // Só o `is null` é usado pela rota: `not(coluna, "is", null)` = "tem valor".
+        filtros.push((l) => l[coluna] !== null && l[coluna] !== undefined);
+        return builder;
+      };
       builder.order = (coluna: string) => {
         registro.ordens.push(coluna);
         return builder;
@@ -244,6 +255,46 @@ beforeEach(() => {
 });
 
 describe("GET /api/v1/metrics/funil", () => {
+  it("negócio NÃO comercial fica fora da conversão (inclusive o antigo, só movido na janela) e do valor vendido (#4191)", async () => {
+    permitido();
+    const dados = alegria();
+    dados.crm_leads = [
+      ...(dados.crm_leads ?? []),
+      // Criado ANTES da janela, ainda aberto: a leitura por janela não o traz, mas a
+      // passagem de etapa dele cai dentro dela e inflava a conversão.
+      lead("antigo", { created_at: "2026-07-01T00:00:00.000Z", nao_comercial_em: "2026-08-01T00:00:00.000Z" }),
+      // Ganho antigo de um negócio depois classificado como atendimento: não é venda.
+      lead("nc-ganho", {
+        status: "won",
+        stage_id: "W",
+        source: "site",
+        value_cents: 999_00,
+        currency: "BRL",
+        created_at: "2026-09-01T00:00:00.000Z",
+        closed_at: "2026-09-04T00:00:00.000Z",
+        nao_comercial_em: "2026-09-20T00:00:00.000Z",
+      }),
+    ];
+    dados.crm_lead_activities = [
+      ...(dados.crm_lead_activities ?? []),
+      atividade("antigo", "2026-09-15T10:00:00.000Z"),
+    ];
+    const { client } = fakeSupabase(dados, RPC_OK);
+    vi.mocked(createClient).mockResolvedValue(client as never);
+
+    const res = await chamar();
+    expect(res.status).toBe(200);
+    const corpo = ((await res.json()) as { data: Record<string, unknown> }).data;
+
+    const conversao = corpo.conversao as { etapas: Array<{ etapa: { id: string }; entraram: number; passaram: number }> };
+    const a = conversao.etapas.find((l) => l.etapa.id === "A");
+    expect(a?.entraram).toBe(4);
+    expect(a?.passaram).toBe(3);
+    const valores = corpo.valores_do_periodo as { unico: { centavos: number | null; negocios: number } };
+    expect(valores.unico.centavos).toBe(120_00 + 90_00);
+    expect(valores.unico.negocios).toBe(2);
+  });
+
   it("devolve conversão com amostra, mediana de dias e ganho × perda por origem", async () => {
     permitido();
     const { consultas, client } = fakeSupabase(alegria(), RPC_OK);
