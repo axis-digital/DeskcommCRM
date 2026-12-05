@@ -6,7 +6,9 @@ import { Dica } from "./dica";
 
 function simularPonteiro(grosso: boolean) {
   vi.stubGlobal("matchMedia", (consulta: string) => ({
-    matches: grosso && consulta === "(pointer: coarse)",
+    // Só `any-pointer` responde: simula o notebook com tela sensível, cujo
+    // ponteiro primário (`pointer`) é o mouse, mas que também aceita toque.
+    matches: grosso && consulta === "(any-pointer: coarse)",
     media: consulta,
     addEventListener: () => {},
     removeEventListener: () => {},

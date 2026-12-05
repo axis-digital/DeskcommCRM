@@ -16,8 +16,10 @@ import { cn } from "@/lib/utils";
  *
  * - **Ponteiro fino (mouse):** Tooltip do Radix, que abre no hover E no foco do
  *   teclado. Quem navega por Tab também lê a dica.
- * - **Toque (`(pointer: coarse)`):** hover não existe no celular — vira Popover,
- *   que abre no toque e fecha tocando fora.
+ * - **Qualquer toque (`(any-pointer: coarse)`):** vira Popover, que abre no toque
+ *   (e no clique/Enter) e fecha tocando fora. A consulta é `any-pointer`, não
+ *   `pointer`: num notebook com tela sensível o ponteiro PRIMÁRIO é o mouse, e o
+ *   Tooltip do Radix ignora toque — a dica ficaria inalcançável pelo dedo.
  *
  * `rotulo` é obrigatório e vira o `aria-label`: o botão só tem um ícone, e sem
  * nome acessível o leitor de tela anuncia "botão". Traduza-o com `t()`, assim como
@@ -28,7 +30,7 @@ import { cn } from "@/lib/utils";
  * disputa atenção com eles. Texto maior que ~240 caracteres é documentação, não dica.
  */
 
-const CONSULTA_TOQUE = "(pointer: coarse)";
+const CONSULTA_TOQUE = "(any-pointer: coarse)";
 
 function assinarToque(aviso: () => void): () => void {
   if (typeof window === "undefined" || typeof window.matchMedia !== "function") return () => {};
