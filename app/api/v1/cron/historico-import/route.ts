@@ -2,9 +2,10 @@
  * historico-import — anda as importações do histórico do WhatsApp (#999).
  *
  * As rotas da tela só mudam o ESTADO (`app/api/v1/channel-sessions/[id]/historico`):
- * quem lê o acervo e grava é este cron, UMA rodada por importação `rodando` a
- * cada chamada, com o teto padrão da rodada (3 conversas OU 300 mensagens OU
- * 20 chamadas ao canal). O teto não vem de fora: com menos de 3 chamadas a
+ * quem lê o acervo e grava é este cron: a cada chamada, uma rodada por
+ * importação `rodando`, com o teto padrão da rodada (3 conversas OU 300
+ * mensagens OU 20 chamadas ao canal), e mais rodadas de quem andou enquanto
+ * sobra tempo antes da reserva da mídia (ver "VAZÃO" no corpo). O teto não vem de fora: com menos de 3 chamadas a
  * rodada não avança. Todas as rodadas da chamada dividem `PRAZO_DA_CHAMADA_MS`
  * (`lib/channels/historico/prazo.ts`): a rodada não começa chamada ao canal sem
  * tempo para ela, e o `-m` do curl no agendador fica acima do prazo com folga.
@@ -50,7 +51,12 @@ import { fail, ok } from "@/lib/api/wrappers";
 import { audit } from "@/lib/audit";
 import { autorizaCron } from "@/lib/auth/cron-auth";
 import { fecharAvisosDeClienteRespondido } from "@/lib/channels/historico/avisos-da-queda";
-import { MARGEM_PARA_CHAMADA_MS, PRAZO_DA_CHAMADA_MS } from "@/lib/channels/historico/prazo";
+import {
+  MARGEM_PARA_CHAMADA_MS,
+  PASSADAS_POR_CHAMADA,
+  PRAZO_DA_CHAMADA_MS,
+  RESERVA_DA_MIDIA_MS,
+} from "@/lib/channels/historico/prazo";
 import {
   abrirRecuperacoesDasQuedas,
   organizacoesOperantes,
@@ -103,7 +109,8 @@ const PASSOS_DEPOIS_DO_PORTAO = [
   "let puladas",
   "let falhas",
   "const status",
-  "for (l of linhas)",
+  "let fila",
+  "for",
   "const midia",
   "expr await passo(...)",
   "expr await passo(...)",
@@ -123,6 +130,37 @@ interface Linha {
 function travada(cursor: Record<string, unknown> | null, agora: number): boolean {
   const ate = cursor?.trava_ate;
   return typeof ate === "string" && Date.parse(ate) > agora;
+}
+
+/** A rodada andou? Compara a posição do cursor lido antes dela com a de depois. */
+function andou(
+  antes: Record<string, unknown> | null,
+  depois: Record<string, unknown> | null,
+): boolean {
+  return (
+    antes?.indiceConversa !== depois?.indiceConversa ||
+    antes?.offsetMensagens !== depois?.offsetMensagens
+  );
+}
+
+/**
+ * A linha depois da rodada, se ainda está `rodando`: o `updated_at` e o cursor
+ * que a próxima trava precisa. Erro de leitura vira "não roda de novo" — a
+ * próxima chamada do cron a pega como sempre.
+ */
+async function relerSeRodando(
+  admin: ReturnType<typeof createAdminClient>,
+  l: Linha,
+): Promise<Linha | null> {
+  const { data, error } = await admin
+    .from("importacoes_de_historico")
+    .select("id, organization_id, channel_session_id, cursor, updated_at")
+    .eq("id", l.id)
+    .eq("organization_id", l.organization_id)
+    .eq("status", "rodando")
+    .limit(1);
+  if (error) return null;
+  return ((data ?? []) as Linha[])[0] ?? null;
 }
 
 async function handle(req: NextRequest): Promise<Response> {
@@ -177,7 +215,9 @@ async function handle(req: NextRequest): Promise<Response> {
   const prazo = Date.now() + PRAZO_DA_CHAMADA_MS;
   const { data, error } = await admin
     .from("importacoes_de_historico")
-    .select("id, organization_id, channel_session_id, cursor, updated_at, organizations:organization_id!inner(status)")
+    .select(
+      "id, organization_id, channel_session_id, cursor, updated_at, organizations:organization_id!inner(status)",
+    )
     .eq("status", "rodando")
     .eq("organizations.status", STATUS_OPERANTE)
     .order("updated_at", { ascending: true })
@@ -187,61 +227,88 @@ async function handle(req: NextRequest): Promise<Response> {
     return fail("internal_error", error.message, 500, { requestId });
   }
 
-  const linhas = ((data ?? []) as Linha[]).filter((l) => ehOperante(statusDaOrgEmbutida(l.organizations)));
+  const linhas = ((data ?? []) as Linha[]).filter((l) =>
+    ehOperante(statusDaOrgEmbutida(l.organizations)),
+  );
   let rodadas = 0;
   let puladas = 0;
   let falhas = 0;
   const status: Record<string, number> = {};
 
-  for (const l of linhas) {
-    // Sem tempo para uma chamada ao canal, a rodada não avançaria: nem trava.
-    if (prazo - Date.now() < MARGEM_PARA_CHAMADA_MS) break;
-    if (travada(l.cursor, Date.now())) {
-      puladas++;
-      continue;
-    }
-    const agora = new Date();
-    const { data: travou, error: erroDaTrava } = await admin
-      .from("importacoes_de_historico")
-      .update({
-        cursor: { ...(l.cursor ?? {}), trava_ate: new Date(agora.getTime() + TRAVA_MS).toISOString() },
-        updated_at: agora.toISOString(),
-      } as never)
-      .eq("id", l.id)
-      .eq("organization_id", l.organization_id)
-      .eq("status", "rodando")
-      .eq("updated_at", l.updated_at)
-      .select("id");
-    if (erroDaTrava || (travou ?? []).length === 0) {
-      puladas++;
-      continue;
-    }
+  // VAZÃO: a primeira passada roda uma rodada de cada importação, com o prazo
+  // inteiro, como sempre. Uma rodada tem teto de 3 conversas, e com uma só por
+  // minuto a importação andava 180 conversas por hora no máximo (Locktec,
+  // 04/12/2026: 2.744 conversas, cerca de 15 h). Enquanto sobra tempo, as
+  // passadas seguintes rodam de novo quem andou, alternando entre as
+  // importações para uma não tomar a chamada das outras. Elas param com
+  // `RESERVA_DA_MIDIA_MS` pela frente: a drenagem da mídia vem depois e usa o
+  // mesmo prazo. Cada rodada extra trava de novo, pelo `updated_at` que a
+  // anterior gravou (a rodada apaga a trava ao gravar o cursor).
+  let fila: Linha[] = linhas;
+  for (let passada = 0; passada < PASSADAS_POR_CHAMADA && fila.length > 0; passada++) {
+    const prazoDaPassada = passada === 0 ? prazo : prazo - RESERVA_DA_MIDIA_MS;
+    const andaram: Linha[] = [];
+    for (const l of fila) {
+      // Sem tempo para uma chamada ao canal, a rodada não avançaria: nem trava.
+      if (prazoDaPassada - Date.now() < MARGEM_PARA_CHAMADA_MS) break;
+      if (travada(l.cursor, Date.now())) {
+        if (passada === 0) puladas++;
+        continue;
+      }
+      const agora = new Date();
+      const { data: travou, error: erroDaTrava } = await admin
+        .from("importacoes_de_historico")
+        .update({
+          cursor: {
+            ...(l.cursor ?? {}),
+            trava_ate: new Date(agora.getTime() + TRAVA_MS).toISOString(),
+          },
+          updated_at: agora.toISOString(),
+        } as never)
+        .eq("id", l.id)
+        .eq("organization_id", l.organization_id)
+        .eq("status", "rodando")
+        .eq("updated_at", l.updated_at)
+        .select("id");
+      if (erroDaTrava || (travou ?? []).length === 0) {
+        if (passada === 0) puladas++;
+        continue;
+      }
 
-    rodadas++;
-    try {
-      const r = await rodarUmaRodada(admin, l.id, TETO_PADRAO, { prazo });
-      status[r.status] = (status[r.status] ?? 0) + 1;
-      if (r.status === "concluida" || r.status === "erro") {
-        void audit({
-          action: r.status === "concluida" ? "channel.historico_import_completed" : "channel.historico_import_failed",
-          organizationId: l.organization_id,
-          resourceType: "channel_session",
-          resourceId: l.channel_session_id,
-          bypassedRls: true,
-          metadata: { importacao_id: l.id, gravadas_na_rodada: r.gravadas },
+      rodadas++;
+      try {
+        const r = await rodarUmaRodada(admin, l.id, TETO_PADRAO, { prazo: prazoDaPassada });
+        status[r.status] = (status[r.status] ?? 0) + 1;
+        if (r.status === "rodando") {
+          const relida = await relerSeRodando(admin, l);
+          if (relida && andou(l.cursor, relida.cursor)) andaram.push(relida);
+        }
+        if (r.status === "concluida" || r.status === "erro") {
+          void audit({
+            action:
+              r.status === "concluida"
+                ? "channel.historico_import_completed"
+                : "channel.historico_import_failed",
+            organizationId: l.organization_id,
+            resourceType: "channel_session",
+            resourceId: l.channel_session_id,
+            bypassedRls: true,
+            metadata: { importacao_id: l.id, gravadas_na_rodada: r.gravadas },
+            requestId,
+          });
+        }
+      } catch (err) {
+        // A rodada guarda o próprio erro na linha; o que chega aqui é o que ela
+        // não conseguiu nem ler/gravar. A trava vence sozinha em TRAVA_MS.
+        falhas++;
+        logger.warn("[historico-import] rodada falhou", {
+          importacaoId: l.id,
+          detail: err instanceof Error ? err.message : "erro",
           requestId,
         });
       }
-    } catch (err) {
-      // A rodada guarda o próprio erro na linha; o que chega aqui é o que ela
-      // não conseguiu nem ler/gravar. A trava vence sozinha em TRAVA_MS.
-      falhas++;
-      logger.warn("[historico-import] rodada falhou", {
-        importacaoId: l.id,
-        detail: err instanceof Error ? err.message : "erro",
-        requestId,
-      });
     }
+    fila = andaram;
   }
 
   // A mídia do histórico: o backfill marca, a drenagem baixa. SÃO DOIS PASSOS, cada um com o seu
@@ -262,7 +329,10 @@ async function handle(req: NextRequest): Promise<Response> {
     midia.drenagem = await drenarMidiasPendentes(admin, { prazo });
   });
 
-  return ok({ encontradas: linhas.length, rodadas, puladas, falhas, status, recuperacoes, midia }, { requestId });
+  return ok(
+    { encontradas: linhas.length, rodadas, puladas, falhas, status, recuperacoes, midia },
+    { requestId },
+  );
 }
 
 export const GET = handle;
