@@ -6,6 +6,7 @@ import { useState } from "react";
 import type { JanelaDeMetricas } from "@/lib/metrics/periodo-do-desempenho";
 import { ErroDoPainel } from "./ErroDoPainel";
 import { useT } from "@/hooks/i18n/useT";
+import { useIdioma } from "@/lib/i18n/IdiomaProvider";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { useAtritoMetrics, useSalvarReguaAbandono } from "@/hooks/metrics/useAtritoMetrics";
@@ -25,6 +26,7 @@ import { formatarMedida, type Medida, type Par } from "@/lib/metrics/atrito";
  */
 
 function MedidaLinha({ m }: { m: Medida }) {
+  const idioma = useIdioma();
   // Os rótulos do Atrito nascem em `lib/metrics/atrito.ts`, que é lógica pura e
   // não conhece idioma. Traduzir no PONTO DE RENDERIZAÇÃO é o padrão adotado no
   // resto do produto: o texto fixo casa no dicionário, e o que traz número
@@ -36,13 +38,14 @@ function MedidaLinha({ m }: { m: Medida }) {
         <p className="text-sm md:truncate">{t(m.rotulo)}</p>
         {m.nota ? <p className="mt-0.5 text-xs text-muted-foreground">{t(m.nota)}</p> : null}
       </div>
-      <span className="shrink-0 text-sm font-medium tabular-nums">{formatarMedida(m)}</span>
+      <span className="shrink-0 text-sm font-medium tabular-nums">{formatarMedida(m, idioma)}</span>
     </div>
   );
 }
 
 function ParCard({ par }: { par: Par }) {
   const t = useT();
+  const idioma = useIdioma();
   return (
     <Card>
       <CardHeader className="pb-3">
@@ -51,7 +54,7 @@ function ParCard({ par }: { par: Par }) {
       <CardContent className="flex flex-col gap-4 sm:flex-row">
         {/* Eficiência — o que o sistema é empurrado a maximizar. */}
         <div className="sm:w-48 sm:shrink-0">
-          <p className="text-2xl font-semibold tabular-nums">{formatarMedida(par.eficiencia)}</p>
+          <p className="text-2xl font-semibold tabular-nums">{formatarMedida(par.eficiencia, idioma)}</p>
           <p className="mt-1 text-sm text-muted-foreground">{t(par.eficiencia.rotulo)}</p>
           {par.eficiencia.nota ? (
             <p className="mt-1 text-xs text-muted-foreground">{t(par.eficiencia.nota)}</p>
