@@ -88354,7 +88354,7 @@ grant execute on function public.fn_historico_contar_tentativa(uuid, uuid, text,
 notify pgrst, 'reload schema';
 
 -- ---- marca do histórico em todo tipo, pedido de mídia atômico, orçamento e rodízio (migration 9911, fork Axis, PR #88) ----
--- Espelho de supabase/migrations/20261204120000_9911_historico_midia_atomicidade_orcamento_rodizio.sql.
+-- Espelho de supabase/migrations/20261204121100_9911_historico_midia_atomicidade_orcamento_rodizio.sql.
 -- Idempotente. ACIMA da VARREDURA anon (cria função) e DEPOIS dos apêndices 9909/9910: a definição que vale é a ÚLTIMA.
 
 create or replace function public.fn_importar_historico_wa(
