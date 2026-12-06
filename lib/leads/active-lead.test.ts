@@ -204,3 +204,15 @@ describe("resolveActiveLeadForContact — tenancy", () => {
     ).not.toThrow();
   });
 });
+
+describe("roteamento comercial com atendimento simultâneo", () => {
+  it("não escolhe o suporte mais recente no lugar da oportunidade comercial", () => {
+    const suporte = { ...lead({ id: "suporte", last_activity_at: "2026-07-30T10:00:00Z" }), nao_comercial_em: "2026-07-29T10:00:00Z" };
+    expect(resolveActiveLeadForContact([lead({ id: "venda" }), suporte])).toEqual({ routed: true, leadId: "venda" });
+  });
+
+  it("apenas atendimento não é oportunidade comercial ativa", () => {
+    const suporte = { ...lead({ id: "suporte" }), nao_comercial_em: "2026-07-29T10:00:00Z" };
+    expect(resolveActiveLeadForContact([suporte])).toEqual({ routed: false, reason: "no_open_lead", candidateIds: [] });
+  });
+});

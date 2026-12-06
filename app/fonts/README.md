@@ -22,6 +22,8 @@ que o `next/font/google` baixava.
 | `ibm-plex-sans-300-700-latin.woff2` | IBM Plex Sans | variável, usada em 300–700 | latin | `ibmplexsans/v23` |
 | `jetbrains-mono-100-800-latin.woff2` | JetBrains Mono | variável 100–800 | latin | `jetbrainsmono/v24` |
 | `inter-variable-latin.woff2` | Inter | variável 100–900 + `opsz` | latin (Latin-1, pontuação, setas, €) | `InterVariable.woff2` da release oficial rsms/inter (OFL), subsetada com `pyftsubset` (345 KB → 69 KB) — usada pelo tema Axis (`app/axis-theme.css`) |
+| `sora-100-800-latin.woff2` | Sora | variável 100–800 | latin | `sora/v17` |
+| `inter-100-900-latin.woff2` | Inter | variável 100–900 | latin | `inter/v20` |
 
 ## Como baixar de novo
 

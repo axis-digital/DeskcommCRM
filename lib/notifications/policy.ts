@@ -24,8 +24,13 @@
  */
 export function veioDoHistoricoImportado(metadata: unknown): boolean {
   if (!metadata || typeof metadata !== "object" || Array.isArray(metadata)) return false;
-  const marca = (metadata as Record<string, unknown>).historico_importado;
-  return marca === "true" || marca === true;
+  const m = metadata as Record<string, unknown>;
+  const marca = m.historico_importado;
+  if (marca === "true" || marca === true) return true;
+  // `importada_do_historico` é a marca da 0900 (booleana): toda linha de `fn_importar_historico_wa`
+  // a carrega, e as anteriores à 9911 só têm ela. Calar o aviso por qualquer das duas é o lado
+  // seguro (a linha importada nunca é mensagem nova).
+  return m.importada_do_historico === true;
 }
 
 export function shouldNotifyInbound(input: {

@@ -175,8 +175,13 @@ export function AgentEditor({ agentId, initialData, readOnly = false }: Props) {
 
   return (
     <div className="flex flex-col gap-4">
-      <div className="flex items-center justify-between gap-4">
-        <div>
+      {/* `flex-wrap` + `min-w-0`: a 320 px o título (que já quebra em várias linhas)
+          mais «Descartar» e «Salvar» não cabem lado a lado e o `<main>` rolava
+          11 px para o lado. Sem espaço, os botões descem para a linha de baixo;
+          em tela larga a linha continua única. Vigiado por
+          `tests/e2e/guardrails-cabem-na-tela.spec.ts` (passo de 320 px). */}
+      <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
+        <div className="min-w-0">
           <h2 className="text-xl font-semibold tracking-tight">{agent.name}</h2>
           <p className="text-xs text-muted-foreground">
             {agent.is_default ? `${t("Agent default")} · ` : ""}

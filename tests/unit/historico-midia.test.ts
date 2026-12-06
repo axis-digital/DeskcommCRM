@@ -52,6 +52,7 @@ function bancoDeMentira() {
   const importacoes = new Map<string, Linha>();
   const messages: Linha[] = [];
   const rpcs: Array<{ fn: string; args: Record<string, unknown> }> = [];
+  const orcamento = { restante: Number.POSITIVE_INFINITY };
 
   const admin = {
     rpc(fn: string, args: Record<string, unknown>) {
@@ -60,6 +61,58 @@ function bancoDeMentira() {
       if (fn === "fn_upsert_wa_contact") return Promise.resolve({ data: "ct-1", error: null });
       if (fn === "fn_upsert_wa_conversation_importada") return Promise.resolve({ data: "cv-1", error: null });
       if (fn === "emit_event") return Promise.resolve({ data: null, error: null });
+      // O contrato das funções da 9910: patch guardado pelo estado esperado (só `pendente`).
+      // O pedido de persistência é UMA função (9911): marca `solicitada` + URL e emite na mesma transação.
+      if (fn === "fn_historico_solicitar_midia") {
+        const m = messages.find((x) => x.id === args.p_id);
+        const meta = (m?.metadata ?? {}) as Linha;
+        if (!m || meta.media_status !== "pendente" || meta.historico_importado !== "true") {
+          return Promise.resolve({ data: false, error: null });
+        }
+        m.metadata = { ...meta, media_status: "solicitada" };
+        m.media_url = args.p_url;
+        // O banco emite dentro da função; o espelho registra o MESMO evento para as asserções.
+        rpcs.push({
+          fn: "emit_event",
+          args: {
+            p_event_type: "media.persist_requested",
+            p_entity_kind: "message",
+            p_entity_id: m.id,
+            p_payload: { message_id: m.id, conversation_id: m.conversation_id ?? "cv-1" },
+            p_metadata: { source: "historico_importado" },
+            p_organization_id: ORG,
+          },
+        });
+        return Promise.resolve({ data: true, error: null });
+      }
+      // O orçamento diário de downloads (9911): a rodada reserva 1 por download.
+      if (fn === "fn_historico_orcamento_reservar") {
+        const dado = Math.min(args.p_quantos as number, orcamento.restante);
+        orcamento.restante -= dado;
+        return Promise.resolve({ data: dado, error: null });
+      }
+      if (fn === "fn_historico_orcamento_devolver") return Promise.resolve({ data: null, error: null });
+      if (fn === "fn_historico_somar_midias") return Promise.resolve({ data: null, error: null });
+      if (fn === "fn_historico_aplicar_midia") {
+        const m = messages.find((x) => x.id === args.p_id);
+        const meta = (m?.metadata ?? {}) as Linha;
+        if (!m || meta.media_status !== args.p_de || meta.historico_importado !== "true") {
+          return Promise.resolve({ data: false, error: null });
+        }
+        m.metadata = { ...meta, ...(args.p_patch as Linha) };
+        if (args.p_limpar_url) m.media_url = null;
+        else if (args.p_media_url) m.media_url = args.p_media_url;
+        return Promise.resolve({ data: true, error: null });
+      }
+      if (fn === "fn_historico_contar_tentativa") {
+        const m = messages.find((x) => x.id === args.p_id);
+        const meta = (m?.metadata ?? {}) as Linha;
+        if (!m || meta.media_status !== "pendente") return Promise.resolve({ data: null, error: null });
+        const chave = args.p_chave as string;
+        const n = ((meta[chave] as number | undefined) ?? 0) + 1;
+        m.metadata = { ...meta, [chave]: n, ...(n >= (args.p_limite as number) ? { media_status: "indisponivel" } : {}) };
+        return Promise.resolve({ data: (m.metadata as Linha).media_status, error: null });
+      }
       return Promise.resolve({ data: null, error: { message: `rpc inesperada: ${fn}` } });
     },
     from(tabela: string) {
@@ -126,7 +179,7 @@ function bancoDeMentira() {
       throw new Error(`tabela inesperada: ${tabela}`);
     },
   };
-  return { admin, importacoes, messages, rpcs };
+  return { admin, importacoes, messages, rpcs, orcamento };
 }
 
 function novaImportacao(db: ReturnType<typeof bancoDeMentira>, extra: Linha = {}) {
@@ -236,6 +289,47 @@ describe("mídia do histórico", () => {
     await rodarUmaRodada(db.admin as never, IMP, SEM_TETO);
     expect(canal.baixadas).toEqual([]);
     expect(emits(db)).toHaveLength(1);
+  });
+
+  it("o orçamento diário vale também para a rodada manual: sem saldo ela não baixa e a página é refeita (revisão do PR #88)", async () => {
+    canal.mensagens = [imagem("I1", agora - 86_400), imagem("I2", agora - 86_300)];
+    canal.midia[idCanal("I1")] = { url: "http://canal/files/i1.jpg", erro: false };
+    canal.midia[idCanal("I2")] = { url: "http://canal/files/i2.jpg", erro: false };
+    const db = bancoDeMentira();
+    db.orcamento.restante = 1; // só 1 download no dia
+    novaImportacao(db);
+
+    const r = await rodarUmaRodada(db.admin as never, IMP, SEM_TETO);
+
+    // A primeira baixou; a segunda não tinha orçamento: a rodada para sem concluir e sem chamar o canal.
+    expect(r.status).toBe("rodando");
+    expect(canal.baixadas).toHaveLength(1);
+    expect(emits(db)).toHaveLength(1);
+    const reservas = db.rpcs.filter((x) => x.fn === "fn_historico_orcamento_reservar");
+    expect(reservas.every((x) => x.args.p_quantos === 1)).toBe(true);
+    expect(reservas.length).toBeGreaterThanOrEqual(2);
+
+    // No dia seguinte (orçamento novo) a rodada refeita resolve só a que faltava.
+    db.orcamento.restante = 100;
+    const r2 = await rodarUmaRodada(db.admin as never, IMP, SEM_TETO);
+    expect(r2.status).toBe("concluida");
+    expect(canal.baixadas).toHaveLength(2);
+    expect(emits(db)).toHaveLength(2);
+  });
+
+  it("a rodada soma o que resolveu nas métricas do CANAL (a tela de conexões mostra por canal)", async () => {
+    canal.mensagens = [imagem("I1", agora - 86_400), imagem("A1", agora - 86_300)];
+    canal.midia[idCanal("I1")] = { url: "http://canal/files/i1.jpg", erro: false };
+    canal.midia[idCanal("A1")] = { url: null, erro: true };
+    const db = bancoDeMentira();
+    novaImportacao(db);
+
+    await rodarUmaRodada(db.admin as never, IMP, SEM_TETO);
+
+    const somas = db.rpcs.filter((x) => x.fn === "fn_historico_somar_midias");
+    expect(somas.map((x) => x.args)).toEqual([
+      { p_org: ORG, p_session: "sess-1", p_baixadas: 1, p_indisponiveis: 1 },
+    ]);
   });
 
   it("vídeo, documento e figurinha: nenhuma chamada de mídia", async () => {
@@ -497,7 +591,7 @@ describe("mídia do histórico", () => {
     novaImportacao(db);
     await rodarUmaRodada(db.admin as never, IMP, SEM_TETO);
     expect(new Set(db.rpcs.map((r) => r.fn))).toEqual(
-      new Set(["fn_titular_apagado_a_pedido", "fn_upsert_wa_contact", "fn_upsert_wa_conversation_importada", "emit_event"]),
+      new Set(["fn_titular_apagado_a_pedido", "fn_upsert_wa_contact", "fn_upsert_wa_conversation_importada", "fn_historico_orcamento_reservar", "fn_historico_solicitar_midia", "fn_historico_somar_midias", "emit_event"]),
     );
     expect(emits(db).map((e) => e.args.p_event_type)).toEqual(["media.persist_requested"]);
     expect(auditEspiao).not.toHaveBeenCalled();

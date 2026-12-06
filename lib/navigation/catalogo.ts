@@ -403,6 +403,17 @@ export const NAV_CATALOG = [
     // `canSee()`, então platform admin já não vê porta de capacidade desligada
     // hoje (ver `tests/unit/navegacao-registry.test.ts`). Bypass só existe para
     // PAPEL (`canSee`), que é outra pergunta.
+    // A demanda que não é venda continua sendo acompanhada, mas sai do quadro
+    // comercial. A porta fica no hub do CRM porque é uso diário de quem atende,
+    // e o sidebar já está no limite medido.
+    href: "/app/crm/atendimentos",
+    label: "Atendimentos",
+    description: "Informações, suporte e financeiro acompanhados até a resolução, fora do funil de vendas.",
+    icon: "ChatsCircle",
+    group: "crm",
+    section: "O dia a dia da venda",
+  },
+  {
     href: "/app/calls",
     label: "Chamadas",
     description: "Histórico de ligações (voz por IA) com transcrição.",

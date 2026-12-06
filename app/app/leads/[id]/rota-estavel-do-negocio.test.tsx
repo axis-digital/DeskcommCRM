@@ -68,6 +68,29 @@ describe("#3062 — a rota estável do negócio", () => {
     expect(notFoundMock).not.toHaveBeenCalled();
   });
 
+  it("negócio classificado como não comercial abre em Atendimentos, não num card oculto do funil", async () => {
+    prepararSessao();
+    maybeSingleMock.mockResolvedValue({
+      data: { id: "l-3", pipeline_id: "p-1", nao_comercial_em: "2026-12-02T20:00:00Z" },
+    });
+
+    await LeadPage({ params: Promise.resolve({ id: "l-3" }) });
+
+    expect(redirectMock).toHaveBeenCalledWith("/app/crm/atendimentos?lead=l-3");
+    expect(notFoundMock).not.toHaveBeenCalled();
+  });
+
+  it("negócio comercial (sem classificação) segue para o funil", async () => {
+    prepararSessao();
+    maybeSingleMock.mockResolvedValue({
+      data: { id: "l-4", pipeline_id: "p-1", nao_comercial_em: null },
+    });
+
+    await LeadPage({ params: Promise.resolve({ id: "l-4" }) });
+
+    expect(redirectMock).toHaveBeenCalledWith("/app/pipelines/p-1?lead=l-4");
+  });
+
   it("filtra pela ORGANIZAÇÃO ativa — o negócio de outra org não é encontrado", async () => {
     prepararSessao();
     // A RLS enxerga as organizações do usuário; é este filtro que separa uma da

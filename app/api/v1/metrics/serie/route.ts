@@ -1,3 +1,4 @@
+import { FILTRO_COMERCIAL } from "@/lib/leads/consulta-comercial";
 /**
  * GET /api/v1/metrics/serie — a evolução dos ganhos no tempo (issue #3024, fatia 1).
  *
@@ -173,6 +174,7 @@ export async function GET(req: NextRequest): Promise<Response> {
       .from("crm_leads")
       .select("closed_at", pagina === 0 ? { count: "exact" } : undefined)
       .eq("organization_id", authz.organizationId)
+      .is(...FILTRO_COMERCIAL)
       .eq("status", "won");
     // O recorte por funil entra AQUI, no mesmo pedido: a janela, a ordem e o
     // `count` exato valem para o conjunto recortado, então `truncado` continua

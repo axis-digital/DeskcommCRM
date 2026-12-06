@@ -1,3 +1,4 @@
+import { FILTRO_COMERCIAL } from "@/lib/leads/consulta-comercial";
 /**
  * GET /api/v1/metrics/metas — a meta do mês e o progresso contra ela
  * (issue #3025, fatia 1).
@@ -208,6 +209,7 @@ export async function GET(req: NextRequest): Promise<Response> {
         contar ? { count: "exact" } : undefined,
       )
       .eq("organization_id", orgId)
+      .is(...FILTRO_COMERCIAL)
       .eq("status", "won")
       .gte("closed_at", de)
       .lt("closed_at", ate)
@@ -257,6 +259,7 @@ export async function GET(req: NextRequest): Promise<Response> {
         .from("crm_leads")
         .select("id", { count: "exact", head: true })
         .eq("organization_id", orgId)
+      .is(...FILTRO_COMERCIAL)
         .eq("status", "won")
         .gte("closed_at", de)
         .lt("closed_at", ate);

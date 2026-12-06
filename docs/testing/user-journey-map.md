@@ -1,5 +1,12 @@
 # Mapa de Jornadas & Testes E2E — Experiência do usuário em VPS fresca
 
+## Configuração simples do agente
+
+No editor de agentes, o modo simples concentra identidade, instruções, bases de conhecimento e
+encaminhamento para uma pessoa. A preferência entre modos é local ao navegador. Os campos avançados
+continuam no mesmo formulário e no mesmo salvamento. A cobertura unitária do formulário verifica
+que o modo simples é o padrão e que valores avançados são preservados ao salvar.
+
 > Fonte da verdade do QA de produto do DeskcommCRM open-source. Cada caso aqui é
 > exercitado **pelo frontend real** (Playwright), com contas de teste reais e
 > recursos reais (banco fresco do `baseline.sql`, WAHA local, receiver de webhook
@@ -267,8 +274,8 @@ consertos estão em commits próprios desta branch — procure pelas palavras ab
 | J4.42 | **O funil arquivado tem porta de volta** (#979) | a gaveta "Funis arquivados (N)" nasce FECHADA na tela de Funis, abre com um clique, e de lá o funil volta para a lista viva (sobrevivendo ao reload) ou é excluído de vez com painel de confirmação. As duas asserções que impedem a regressão: o arquivado **não** aparece na lista de trabalho **nem no seletor de destino da importação** (o vazamento que os PRs #941/#944 tiraram de outras telas), e quem é `agent` não vê a gaveta nem o nome do funil arquivado. `tests/e2e/funil-arquivado-volta-pela-tela.spec.ts` (SPECS_PARTE_4) + `tests/unit/funil-arquivado-caminho-de-volta.test.ts` (4 casos, a regra da rota). A spec grava medidas (`getBoundingClientRect`) e capturas em `.superpowers/evidence/funil-arquivado-volta/`. ⚠️ **ESCRITA NESTA ENTREGA E AINDA NÃO EXECUTADA** — nenhum job a invocou até aqui, e verde local também não existe; quem decide é a primeira rodada do `e2e`. Se reprovar por ambiente, o lugar dela é o `FORA_DO_CI` COM o motivo medido, nunca uma exclusão preventiva |
 | J4.41 | **Arrastar o mesmo card duas vezes seguidas** (#916, PR #919) | o segundo arrasto, feito logo depois do primeiro e com o refetch do quadro segurado (a rede lenta de uma VPS distante), responde `200` e o card chega à terceira etapa, sem o aviso "modificado por outro usuário" e sem recarregar a página; o banco guarda a etapa final. `tests/e2e/kanban-owner-filter.spec.ts`, funil próprio, arrasto pelo teclado do `@hello-pangea/dnd` (executado 2026-09-16, ambiente fresco do `baseline.sql`). Evidência: `evidence/arrastar-duas-vezes/01-depois-do-primeiro.png` (o card na segunda etapa, depois do primeiro arrasto) e `evidence/arrastar-duas-vezes/02-depois-do-segundo.png` (na terceira, depois do segundo) |
 | J4.43 | **Mover de etapa pelo menu do card, no celular** ("Mover para…") | a spec cobra, a 390px: o botão "⋯" acerta a 21px do centro (44px de área, por `elementFromPoint`), cada etapa do menu tem ≥44px, o card entra no FIM da etapa inteira e a etapa de perda abre a janela do motivo antes de qualquer `POST /move`; arrastar para a perda também abre a janela, e o negócio reaberto não reaproveita o motivo da perda anterior. Spec: `tests/e2e/qa-l12-funil.spec.ts` (bloco do toque e #935 caminho 2), unit `tests/unit/mover-etapa-pelo-menu.test.tsx` |
-| J4.45 | **Responder pelo dossiê e voltar ao funil ativo** `[P1]` (2026-10-19) | "Funis" na sidebar abre o quadro do funil PADRÃO (não a lista), a sidebar marca Funis também no quadro, e "Todos os funis" leva à lista de gestão. Com até 4 funis a troca é por pílulas-link; acima, por lista. Clicar no card abre o dossiê com a conversa ao lado (duas colunas a 1280px, com a conversa na primeira coluna e o negócio na segunda; alternância Conversa \| Negócio a 390px, abrindo na conversa); responder grava a mensagem de verdade; o 1º Esc só tira o foco do campo, o 2º fecha; fechar mantém o mesmo funil e tira `?lead=` da URL. `tests/e2e/funil-conversa-no-dossie.spec.ts` (SPECS_PARTE_6, 4 casos, **executado 2026-10-19** em ambiente fresco do `baseline.sql`, Supabase local pg15, `next build` + `next start`, sem WAHA nem Redis de verdade). Medidas por ferramenta: dossiê 1152 px a 1280×768 e composer dentro da janela; a 390×844 o corpo e o dossiê não rolam na horizontal. Evidência: `evidence/funil-conversa-no-dossie/01-respondido-no-dossie.png` (conversa ao lado, resposta enviada pelo dossiê; a bolha mostra "Falhou" porque o ambiente fresco não tem WAHA), `evidence/funil-conversa-no-dossie/02-de-volta-ao-funil.png` (dossiê fechado, mesmo funil) e `evidence/funil-conversa-no-dossie/03-celular-aba-conversa.png` (390×844, aba Conversa) e `evidence/funil-conversa-no-dossie/04-celular-aba-negocio.png` (390×844, aba Negócio). **Responsável, contato e respiro (2026-10-19):** no dossiê o círculo pontilhado "Sem responsável" (e o disco de quem já tem dono) abre a lista de pessoas e a escolha grava `owner_user_id` pelo mesmo caminho do lote (só gerente+; para agente o selo é só leitura); "Editar contato" abre nome e e-mail, manda só o que mudou e recusa e-mail inválido e e-mail cadastrado apagado (a rota não limpa); as seções têm 20 px de respiro vertical (eram 12, medido por `getComputedStyle`). Evidência: `evidence/funil-conversa-no-dossie/05-dossie-com-respiro.png`, `evidence/funil-conversa-no-dossie/06-lista-de-responsaveis.png`, `evidence/funil-conversa-no-dossie/07-edicao-do-contato-com-erro.png` e `evidence/funil-conversa-no-dossie/08-contato-editado.png` |
 | J4.44 | **Marcar consulta numa sala livre (tela e agente)** | a tela mostra o select Lugar quando o horário tem `free_spaces`, reserva com `space_id`, e o detalhe exibe "Lugar: <nome>"; o agente escolhe a primeira sala livre via `primeiroLugarLivre` e não grava quando todas estão ocupadas (`space_capacity_reached`). O lembrete cita `{{lugar}}`. Status: a provar no PR (par: tela + ferramenta direta). |
+| J4.45 | **Responder pelo dossiê e voltar ao funil ativo** `[P1]` (2026-10-19) | "Funis" na sidebar abre o quadro do funil PADRÃO (não a lista), a sidebar marca Funis também no quadro, e "Todos os funis" leva à lista de gestão. Com até 4 funis a troca é por pílulas-link; acima, por lista. Clicar no card abre o dossiê com a conversa ao lado (duas colunas a 1280px, com a conversa na primeira coluna e o negócio na segunda; alternância Conversa \| Negócio a 390px, abrindo na conversa); responder grava a mensagem de verdade; o 1º Esc só tira o foco do campo, o 2º fecha; fechar mantém o mesmo funil e tira `?lead=` da URL. `tests/e2e/funil-conversa-no-dossie.spec.ts` (SPECS_PARTE_6, 4 casos, **executado 2026-10-19** em ambiente fresco do `baseline.sql`, Supabase local pg15, `next build` + `next start`, sem WAHA nem Redis de verdade). Medidas por ferramenta: dossiê 1152 px a 1280×768 e composer dentro da janela; a 390×844 o corpo e o dossiê não rolam na horizontal. Evidência: `evidence/funil-conversa-no-dossie/01-respondido-no-dossie.png` (conversa ao lado, resposta enviada pelo dossiê; a bolha mostra "Falhou" porque o ambiente fresco não tem WAHA), `evidence/funil-conversa-no-dossie/02-de-volta-ao-funil.png` (dossiê fechado, mesmo funil) e `evidence/funil-conversa-no-dossie/03-celular-aba-conversa.png` (390×844, aba Conversa) e `evidence/funil-conversa-no-dossie/04-celular-aba-negocio.png` (390×844, aba Negócio). **Responsável, contato e respiro (2026-10-19):** no dossiê o círculo pontilhado "Sem responsável" (e o disco de quem já tem dono) abre a lista de pessoas e a escolha grava `owner_user_id` pelo mesmo caminho do lote (só gerente+; para agente o selo é só leitura); "Editar contato" abre nome e e-mail, manda só o que mudou e recusa e-mail inválido e e-mail cadastrado apagado (a rota não limpa); as seções têm 20 px de respiro vertical (eram 12, medido por `getComputedStyle`). Evidência: `evidence/funil-conversa-no-dossie/05-dossie-com-respiro.png`, `evidence/funil-conversa-no-dossie/06-lista-de-responsaveis.png`, `evidence/funil-conversa-no-dossie/07-edicao-do-contato-com-erro.png` e `evidence/funil-conversa-no-dossie/08-contato-editado.png` |
 
 ## J74 — Chat no site: o visitante conversa pela página `[P1]`
 
@@ -4028,11 +4035,11 @@ Spec: `tests/e2e/conversoes-ga4.spec.ts` (receptor HTTP real no lugar do Google,
 | J76.5 | Negócio marcado como ganho no kanban, dreno rodado | o receptor recebe `/mp/collect` com o `client_id` do cookie, a sessão, valor e moeda; o Histórico mostra «Venda (GA4)» como «Entregue» | **PASS pela tela** (2026-10-06, bancada fresca: Supabase local pg15 + `baseline.sql` + `bootstrap-owner.ts`, build de produção, receptor HTTP real) — Evidência: `evidence/conversoes-ga4/02-historico.png` |
 | J76.6 | Venda de contato sem anúncio nem site, opt-in desligado / ligado | desligado: nada sai nem é gravado; ligado: uma linha por plataforma ligada (`SemOrigem:<plataforma>:Purchase`), Meta com `ph`, Google com `hashedEmail`/`hashedPhoneNumber`; a venda já enviada sem origem não sai de novo quando a atribuição aparece depois | **PASS (unit)** — `tests/unit/conversoes-sem-origem.test.ts`, `tests/unit/conversoes-sem-origem-no-handler.test.ts` (com sabotagem medida da guarda de recontagem), `tests/unit/google-ads-sem-origem.test.ts`. O interruptor (nasce desligado, sobrevive ao recarregar, é auditado): **PASS pela tela** (2026-10-06, bancada fresca: Supabase local pg15 + `baseline.sql` + `bootstrap-owner.ts`, build de produção, receptor HTTP real) — Evidência: `evidence/conversoes-ga4/03-venda-sem-origem-ligada.png`. O envio sem origem até um receptor real: sem prova pela tela |
 
-### J76 no staging, com a propriedade GA4 real (2026-10-06/07)
+### J74 no staging, com a propriedade GA4 real (2026-10-06/07)
 
 Ambiente: staging isolado (`staging.deskcomm.axisaceleradora.com.br`, imagens da branch
 `feat/conversoes-ga4`), org de teste, fluxo de dados GA4 "[TESTE] DeskcommCRM Staging". Confere no
-GA4 de verdade o que a J76 provou com receptor local.
+GA4 de verdade o que a J74 provou com receptor local.
 
 | # | Caso | Resultado |
 |---|------|-----------|
@@ -4102,7 +4109,7 @@ partir da lápide, com o 500 que não diz "nada foi apagado": medida por unidade
 `lib/tenants/exclusao.test.ts` e `…/delete/route.test.ts`, e o inventário da lápide em
 `tests/invariants/gestao-de-tenants.test.ts`.
 
-## J75 — Conectar a Nuvemshop e ver os pedidos na integração e no contato `[P1]` (2026-10-08)
+## J77 — Conectar a Nuvemshop e ver os pedidos na integração e no contato `[P1]` (2026-10-08)
 
 **Origem:** sincronização de pedidos da Nuvemshop (E1). A prova é pela tela, com um receptor HTTP
 que imita a API da Nuvemshop (`NUVEMSHOP_API_BASE_URL`, porta 3994); as credenciais do ambiente
@@ -4905,3 +4912,16 @@ Spec: `tests/e2e/sidebar-scroll-lock.spec.ts`, incluída na parte 8 do CI.
 ### [P1] Número sem WhatsApp ao iniciar conversa
 
 `tests/e2e/numero-sem-whatsapp.spec.ts`: Inbox → Iniciar conversa → telefone sintético → recusa legível antes de criar conversa. Em conversa legada, envio fica failed com motivo visível e natureza permanente; consulta inconclusiva continua permitindo envio. Supabase real do baseline e servidor HTTP simulado local, sem consulta de números nem envio no WhatsApp real. Evidências em evidence/numero-sem-whatsapp/.
+
+## J75 — Atalhos externos no menu `[P1]`
+
+O dono da instalação cadastra em `/admin/marca` até 3 links que aparecem no fim do menu lateral de
+todas as organizações (o revendedor que vende o CRM junto com outro sistema, uma central de ajuda,
+um portal de faturas). Spec: `tests/e2e/atalhos-externos-no-menu.spec.ts`; evidência em
+`evidence/atalhos-externos/`.
+
+| # | Jornada | Status |
+|---|---|---|
+| J75.1 | O dono cadastra "Central de ajuda" → `https://ajuda.exemplo.test` e um `viewer` de OUTRA organização vê o item no computador e no celular, aberto (nome) e recolhido (inicial num círculo) | **PASS** — mesma spec. Evidência: `evidence/atalhos-externos/1-admin-marca-atalho-cadastrado.png`, `evidence/atalhos-externos/2-menu-aberto-computador.png`, `evidence/atalhos-externos/3-menu-recolhido-inicial.png`, `evidence/atalhos-externos/4-gaveta-celular.png` |
+| J75.2 | O clique abre um popup no endereço exato, com `target="_blank"`, `rel="noopener noreferrer"` e o host no `title`; a aba do CRM continua | **PASS** — destino interceptado com `context.route`, conferido por `popup.url()` |
+| J75.3 | Sem atalho, nenhum `[data-atalho-externo]` no DOM; com 3 a 1280×900, o rodapé fixo (Configurações, Ajuda) segue inteiro e os atalhos se alcançam rolando a `<nav>` | **PASS** — mesma spec. Evidência: `evidence/atalhos-externos/5-tres-atalhos-rodape-inteiro.png` |

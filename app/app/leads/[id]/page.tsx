@@ -40,11 +40,15 @@ export default async function LeadPage({
   // lá — trocando a organização ativa por baixo do usuário sem ele pedir.
   const { data: lead } = await supabase
     .from("crm_leads")
-    .select("id, pipeline_id")
+    .select("id, pipeline_id, nao_comercial_em")
     .eq("organization_id", activeOrg.orgId)
     .eq("id", id)
     .maybeSingle();
 
   if (!lead?.pipeline_id) notFound();
+  // Negócio classificado como não comercial sai do quadro de vendas: o card some do funil
+  // (a menos que se peça para mostrar os não comerciais), então o link estável tem de
+  // levar ao atendimento, que é onde ele é acompanhado.
+  if (lead.nao_comercial_em) redirect(`/app/crm/atendimentos?lead=${lead.id}`);
   redirect(`/app/pipelines/${lead.pipeline_id}?lead=${lead.id}`);
 }

@@ -1,3 +1,4 @@
+import { FILTRO_COMERCIAL } from "@/lib/leads/consulta-comercial";
 /**
  * GET /api/v1/reports/painel-de-vendas — os cartões e a série do painel de
  * vendas.
@@ -115,6 +116,7 @@ export async function GET(req: NextRequest): Promise<Response> {
         contar ? { count: "exact" } : undefined,
       )
       .eq("organization_id", org.orgId)
+      .is(...FILTRO_COMERCIAL)
       .in("status", ["won", "lost"])
       .gte("closed_at", janela.from)
       .lt("closed_at", janela.to)
@@ -151,6 +153,7 @@ export async function GET(req: NextRequest): Promise<Response> {
       .from("crm_leads")
       .select("id, pipeline_id, tags, title, contact_id")
       .eq("organization_id", org.orgId)
+      .is(...FILTRO_COMERCIAL)
       .in("id", idsDosNegocios.slice(i, i + LOTE));
     if (error) return fail("internal_error", error.message, 500, { requestId });
     for (const n of (data ?? []) as Array<NegocioDaVenda & { id: string }>) negociosDasVendas.set(n.id, n);

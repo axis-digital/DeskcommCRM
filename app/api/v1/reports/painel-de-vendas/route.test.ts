@@ -42,6 +42,11 @@ function makeDb(entrada: Linha[] | Record<string, Linha[]>, erro: string | null 
         ops.push(`eq:${c}=${String(v)}`);
         return b;
       },
+      is(c: string, v: unknown) {
+        ops.push(`is:${c}=${String(v)}`);
+        linhas = linhas.filter((l) => v === null ? l[c] === null || l[c] === undefined : l[c] === v);
+        return b;
+      },
       in(c: string, v: unknown[]) {
         ops.push(`in:${c}=${v.join(",")}`);
         linhas = linhas.filter((l) => !(c in l) || v.includes(l[c]));

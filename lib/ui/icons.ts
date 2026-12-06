@@ -278,6 +278,7 @@ export const Tray = Inbox;
 export const CheckCircle = /* @__PURE__ */ axisIcon(CircleCheckLucide, "CheckCircle");
 export const Warning = /* @__PURE__ */ axisIcon(TriangleAlertLucide, "Warning");
 export const WarningOctagon = /* @__PURE__ */ axisIcon(OctagonAlertLucide, "WarningOctagon");
+export const WarningCircle = /* @__PURE__ */ axisIcon(CircleAlertLucide, "WarningCircle");
 export const Info = /* @__PURE__ */ axisIcon(InfoLucide, "Info");
 export const WarningCircle = /* @__PURE__ */ axisIcon(CircleAlertLucide, "WarningCircle");
 export const CircleNotch = /* @__PURE__ */ axisIcon(LoaderCircleLucide, "CircleNotch");

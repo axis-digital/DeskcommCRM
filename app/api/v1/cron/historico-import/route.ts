@@ -33,6 +33,14 @@
  * (conferindo o número ao vivo) e fecha os avisos de cliente que já foi
  * respondido. Cada passo tem o seu try/catch; as rodadas seguem mesmo se um falhar.
  *
+ * Depois das rodadas (#87): a MÍDIA do histórico. A importação ao parear grava
+ * imagem e áudio `pendente` (migration 9909) e nenhuma rodada passa por elas; este
+ * passo as drena em lote pequeno (`HISTORICO_MIDIA_LOTE`, 10 por minuto) com o
+ * tempo que sobrou do prazo, e antes marca, nas organizações que ligaram o
+ * backfill, um lote do que foi importado antes da 9909. Regra e limites em
+ * `lib/channels/historico/midia.ts`. O passo não audita: baixar arquivo que já
+ * estava no acervo não é ação de ninguém, e o que não tem efeito não deixa linha.
+ *
  * Auth: Bearer INTERNAL_SECRET (fail-closed), igual aos demais crons.
  */
 import { randomUUID } from "node:crypto";
@@ -48,6 +56,7 @@ import {
   organizacoesOperantes,
   prepararRecuperacoesAguardando,
 } from "@/lib/channels/historico/quedas";
+import { drenarMidiasPendentes, prepararBackfillDeMidia } from "@/lib/channels/historico/midia";
 import { rodarUmaRodada, TETO_PADRAO } from "@/lib/channels/historico/rodada";
 import { recursoOcioso } from "@/lib/cron/piso-ocioso";
 import { logger } from "@/lib/logger";
@@ -95,6 +104,9 @@ const PASSOS_DEPOIS_DO_PORTAO = [
   "let falhas",
   "const status",
   "for (l of linhas)",
+  "const midia",
+  "expr await passo(...)",
+  "expr await passo(...)",
   "return",
 ] as const;
 void PASSOS_DEPOIS_DO_PORTAO;
@@ -232,7 +244,25 @@ async function handle(req: NextRequest): Promise<Response> {
     }
   }
 
-  return ok({ encontradas: linhas.length, rodadas, puladas, falhas, status, recuperacoes }, { requestId });
+  // A mídia do histórico: o backfill marca, a drenagem baixa. SÃO DOIS PASSOS, cada um com o seu
+  // try/catch: o backfill falhar (a leitura das organizações, ou uma delas) não pode deixar sem
+  // drenagem a mídia recém-importada, que nem passa pelo backfill. O erro de UMA organização no
+  // backfill já é isolado dentro de `prepararBackfillDeMidia`.
+  const midia = {
+    marcadas: 0,
+    erros_do_backfill: 0,
+    drenagem: null as Awaited<ReturnType<typeof drenarMidiasPendentes>> | null,
+  };
+  await passo("backfill de mídia do histórico", async () => {
+    const r = await prepararBackfillDeMidia(admin);
+    midia.marcadas = r.marcadas;
+    midia.erros_do_backfill = r.erros.length;
+  });
+  await passo("drenagem de mídia do histórico", async () => {
+    midia.drenagem = await drenarMidiasPendentes(admin, { prazo });
+  });
+
+  return ok({ encontradas: linhas.length, rodadas, puladas, falhas, status, recuperacoes, midia }, { requestId });
 }
 
 export const GET = handle;

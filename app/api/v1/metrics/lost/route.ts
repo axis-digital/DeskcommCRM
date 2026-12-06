@@ -1,3 +1,4 @@
+import { FILTRO_COMERCIAL } from "@/lib/leads/consulta-comercial";
 /**
  * GET /api/v1/metrics/lost — relatório "Perdas" (issue #1537).
  *
@@ -109,6 +110,7 @@ export async function GET(req: NextRequest): Promise<Response> {
         pagina === 0 ? { count: "exact" } : undefined,
       )
       .eq("organization_id", authz.organizationId)
+      .is(...FILTRO_COMERCIAL)
       .eq("status", "lost")
       .gte("closed_at", from.toISOString())
       .lt("closed_at", to.toISOString())

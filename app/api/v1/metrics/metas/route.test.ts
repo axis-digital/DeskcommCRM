@@ -117,6 +117,11 @@ function fakeSupabase(dados: Record<string, Linha[]>, erroEm?: string) {
         );
         return builder;
       };
+      builder.is = (coluna: string, valor: unknown) => {
+        registro.filtros.push([coluna, valor]);
+        filtros.push((l) => valor === null ? l[coluna] === null || l[coluna] === undefined : l[coluna] === valor);
+        return builder;
+      };
       builder.gte = (coluna: string, valor: unknown) => {
         registro.filtros.push([`${coluna} >=`, valor]);
         filtros.push(
@@ -636,4 +641,17 @@ describe("GET /api/v1/metrics/metas", () => {
     expect(res.status).toBe(422);
     expect(consultas).toHaveLength(0);
   });
+});
+
+it("atendimento não comercial não soma quantidade nem valor na meta", async () => {
+  permitido();
+  const { client } = fakeSupabase({
+    crm_metas: [meta("meta", {})],
+    crm_leads: [lead("venda", { value_cents: 100 }), lead("suporte", { value_cents: 500, nao_comercial_em: "2026-09-11T12:00:00Z" })],
+  });
+  vi.mocked(createClient).mockResolvedValue(client as never);
+  const { GET } = await import("./route");
+  const resposta = await GET(new NextRequest(URL));
+  const data = (await resposta.json()).data;
+  expect(data.metas[0].realizado).toBe(1);
 });

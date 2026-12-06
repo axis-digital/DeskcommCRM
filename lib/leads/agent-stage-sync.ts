@@ -241,7 +241,7 @@ export async function sincronizaEstagioDoAgente(
       // `custom_fields` e `won_reason` entram POR CAUSA da régua de campos
       // obrigatórios (#1536): sem eles na leitura, `validaCamposExigidos` só
       // veria `undefined` e recusaria movimento legítimo de um card preenchido.
-      "id, organization_id, pipeline_id, stage_id, status, created_at, last_activity_at, custom_fields, won_reason",
+      "id, organization_id, pipeline_id, stage_id, status, nao_comercial_em, created_at, last_activity_at, custom_fields, won_reason",
     )
     .eq("organization_id", input.organizationId)
     .eq("contact_id", input.contactId);
@@ -254,6 +254,7 @@ export async function sincronizaEstagioDoAgente(
     pipeline_id: string;
     stage_id: string;
     status: string;
+    nao_comercial_em: string | null;
     created_at: string;
     last_activity_at: string | null;
     custom_fields: Record<string, unknown> | null;
@@ -268,6 +269,7 @@ export async function sincronizaEstagioDoAgente(
       status: c.status as "open" | "won" | "lost",
       created_at: c.created_at,
       last_activity_at: c.last_activity_at,
+      nao_comercial_em: c.nao_comercial_em,
     })),
   );
   if (!rota.routed) {

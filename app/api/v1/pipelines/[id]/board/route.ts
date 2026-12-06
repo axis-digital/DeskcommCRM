@@ -440,7 +440,7 @@ async function withNextActions(
         supabase
           .from("crm_leads")
           .select(
-            "id, organization_id, pipeline_id, status, last_activity_at, created_at, contact_id",
+            "id, organization_id, pipeline_id, status, nao_comercial_em, last_activity_at, created_at, contact_id",
           )
           .eq("organization_id", organizationId)
           .eq("status", "open")

@@ -45,6 +45,7 @@ export const COLUNAS_DA_CLASSIFICACAO = [
   "nao_comercial_em",
   "nao_comercial_motivo",
   "nao_comercial_por",
+  "nao_comercial_tipo",
 ] as const;
 
 /** O pedaço de linha que basta para decidir elegibilidade. */

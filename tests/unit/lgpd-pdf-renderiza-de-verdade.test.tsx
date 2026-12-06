@@ -70,6 +70,7 @@ function payload(): ExportPayload {
     campaign_suppressions: [],
     channel_session_groups: [],
     group_messages_authored: [],
+    site_events: [],
     appointment_notices: [],
   };
 }

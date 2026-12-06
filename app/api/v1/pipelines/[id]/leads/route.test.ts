@@ -413,3 +413,21 @@ describe("o índice da página (migration + apêndice no baseline)", () => {
     expect(baseline).toMatch(/create index if not exists idx_crm_leads_org_pipeline_position_id/i);
   });
 });
+
+describe("Lista de vendas e atendimentos não comerciais", () => {
+  it("filtra antes de paginar: suporte na posição inicial não esvazia a primeira página de vendas", async () => {
+    authOk();
+    makeDb({ leads: [daLista("suporte", { position_in_stage: 1, nao_comercial_em: "2026-12-01T10:00:00Z" }), ...CINCO] });
+    const { GET } = await import("./route");
+    const { data } = await corpo(await GET(requisicao("?per_page=2"), ctx()));
+    expect(data.map((l) => l.id)).toEqual(["l1", "l2"]);
+  });
+
+  it("inclui atendimentos apenas quando pedido explicitamente", async () => {
+    authOk();
+    makeDb({ leads: [daLista("suporte", { position_in_stage: 1, nao_comercial_em: "2026-12-01T10:00:00Z" }), ...CINCO] });
+    const { GET } = await import("./route");
+    const { data } = await corpo(await GET(requisicao("?per_page=2&nao_comerciais=1"), ctx()));
+    expect(data.map((l) => l.id)).toEqual(["suporte", "l1"]);
+  });
+});

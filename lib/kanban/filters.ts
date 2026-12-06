@@ -1,3 +1,4 @@
+import { ehNaoComercial } from "@/lib/leads/elegibilidade-comercial";
 import type { Lead } from "@/lib/types/leads";
 import { diaDeHojeLocal } from "@/lib/ai/pacing-knobs";
 import { SEM_CATEGORIA } from "@/lib/leads/motivos-de-perda-do-funil";
@@ -26,6 +27,8 @@ export function parseAgentOwnerFilter(value: string | undefined): string | null 
 }
 
 export interface LeadFilters {
+  /** Consulta explícita; o quadro padrão de vendas esconde atendimentos. */
+  mostrarNaoComerciais?: boolean;
   /** userId | `agent:<uuid>` | "any" | "unassigned" */
   owner?: string | "any" | "unassigned";
   status?: "all" | "open" | "won" | "lost";
@@ -126,6 +129,7 @@ export function filtersFromParams(
     ...(modoDeEtiqueta(modo) ? { tagMode: modoDeEtiqueta(modo) } : {}),
     search: search ?? undefined,
     overdueOnly: sp.get("overdue") === "1" || undefined,
+    ...(sp.get("nao_comerciais") === "1" ? { mostrarNaoComerciais: true } : {}),
     lostReason: sp.get("motivo") ?? undefined,
     lostCategory: sp.get("categoria") ?? undefined,
   };
@@ -141,6 +145,7 @@ export function filtersToParams(f: LeadFilters): string {
   if (f.tagMode === "ou") p.set("modo", "ou");
   if (f.search?.trim()) p.set("q", f.search.trim());
   if (f.overdueOnly) p.set("overdue", "1");
+  if (f.mostrarNaoComerciais) p.set("nao_comerciais", "1");
   if (f.lostReason) p.set("motivo", f.lostReason);
   if (f.lostCategory) p.set("categoria", f.lostCategory);
   return p.toString();
@@ -207,6 +212,7 @@ export function applyFilters(
   };
 
   return leads.filter((l) => {
+    if (!f.mostrarNaoComerciais && ehNaoComercial(l)) return false;
     // "Sem responsável" é sem dono NENHUM — lead de dono agente tem dono.
     if (
       f.owner === "unassigned" &&

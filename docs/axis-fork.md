@@ -4,11 +4,13 @@ Branch de produção: `main` do fork (`origin/main`); não existe branch `axis` 
 devolve vazio) e a `main` **não** espelha o upstream. Todo PR é aberto só no fork (`gh pr create -R axis-digital/DeskcommCRM`,
 ver `CLAUDE.md`). Remotes: `origin` = `axis-digital/DeskcommCRM` (fork), `upstream` = `melgarafael/DeskcommCRM`.
 
-**A ponta da `main` não é o que roda em produção.** O que roda é a imagem `:axis` construída no host, e ela
-carrega o commit em `APP_VERSION`. Antes de qualquer sync ou deploy, meça a distância:
+**A ponta da `main` não é o que roda em produção.** O que roda é um artefato do CI (`app`, `worker` e
+`scheduler` do GHCR), fixado **por digest** em `docker-compose.prod-ci.yml` no host, e ele carrega o commit em
+`APP_VERSION` (imagem `:axis` construída no host é exceção de emergência; o procedimento e o registro das
+promoções estão em [`axis-releases.md`](axis-releases.md)). Antes de qualquer sync ou deploy, meça a distância:
 
 ```bash
-docker exec deskcommcrm-app-1 printenv APP_VERSION                  # 1.x.y-axis-<sha7>: o sha é o que vale, o número pode estar defasado
+docker exec deskcommcrm-app-1 printenv APP_VERSION                  # <sha7> (imagem do CI; as antigas :axis davam 1.x.y-axis-<sha7>): o sha é o que vale
 git rev-list --count <sha7>..origin/main                            # commits que o próximo deploy leva
 git diff --name-only --diff-filter=A <sha7> origin/main -- supabase/migrations | wc -l   # migrations novas
 ```
@@ -28,6 +30,7 @@ git diff --name-only --diff-filter=A <sha7> origin/main -- supabase/migrations |
 | `hostgator-setup-kit/_common.sh`, `install.sh` | `COMPOSE_EXTRA_FILES` (overrides locais acrescentados em todo `docker compose` do kit). |
 | `scripts/axis-sync-upstream.sh` | Sync com o upstream (ver abaixo). |
 | `docs/brand/axis/` | Logo e símbolo oficiais (SVG + PNG prontos para subir em `/admin/marca`). |
+| `components/ai/AgentEditor.tsx` (cabeçalho, 2 linhas de classe) | `flex-wrap` + `min-w-0` para o título e «Descartar»/«Salvar» caberem a 320 px (o spec `guardrails-cabem-na-tela.spec.ts` da upstream v1.133.0 reprova sem isso). **No merge do upstream:** se ela mexer nesse cabeçalho, manter o `flex-wrap`; se ela mesma corrigir, descartar a nossa e remover esta linha. |
 
 ## Receber atualização do upstream
 
@@ -38,7 +41,13 @@ nova no upstream). Procure migrations, variáveis novas e mudanças no WAHA.
 ```bash
 scripts/axis-sync-upstream.sh              # fetch, conta atrás/à frente, cria merge/upstream-AAAA-MM-DD
                                            # a partir de origin/main, mescla upstream/main, roda typecheck + test:unit
+scripts/axis-sync-upstream.sh --ref v1.133.0   # mesmo fluxo, mas traz uma tag (release) em vez da main
 ```
+
+Prefira `--ref <tag>`: a `main` da upstream anda dezenas de commits por dia, e a tag é o ponto que
+a upstream de fato publicou. Para reaproveitar as resoluções do sync anterior, treine o rerere com
+o merge dele antes de rodar o script:
+`bash /usr/share/doc/git/contrib/rerere-train.sh <merge-anterior>^..<merge-anterior>`.
 
 O script exige árvore limpa, nunca faz rebase/reset/force e **não** mescla em `main`, não dá push
 de `main` e não faz deploy (a antiga opção `--push-main` foi removida: ela empurrava o upstream para a
@@ -50,7 +59,7 @@ pnpm test:db                                   # se o upstream trouxe migration 
 git push -u origin merge/upstream-AAAA-MM-DD
 gh pr create -R axis-digital/DeskcommCRM --base main --head merge/upstream-AAAA-MM-DD
 # depois do merge do PR e do "Antes de atualizar a produção" abaixo:
-# rebuild das imagens :axis (app, worker — o scheduler segue a imagem publicada do upstream) e deploy com docker-compose.axis.yml
+# promoção por digest das imagens que o CI publica para a main (app, worker e scheduler): axis-releases.md, "Promover uma release"
 ```
 
 Não há GitHub Action para isso de propósito: o fork herdaria os workflows do upstream.

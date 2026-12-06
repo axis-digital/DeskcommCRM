@@ -44,6 +44,31 @@ describe("shouldNotifyInbound", () => {
     ).toBe(false);
   });
 
+  // 9911 (revisão do PR #88): `fn_importar_historico_wa` grava `historico_importado` em TODO tipo
+  // importado. Antes só imagem e áudio a tinham, e o TEXTO antigo importado com o app aberto
+  // virava aviso de "Nova mensagem" pelo Realtime (o GUC dos gatilhos SQL não chega ao navegador).
+  it("a linha de TEXTO importada pela função do banco não gera aviso (metadata exato da 9911)", () => {
+    const textoImportado = {
+      raw_type: "chat",
+      importada_do_historico: true,
+      historico_importado: "true",
+      fromMe: false,
+    };
+    expect(shouldNotifyInbound({ ...base, tipo: undefined, metadata: textoImportado })).toBe(false);
+  });
+
+  it("a linha importada ANTES da 9911 (só `importada_do_historico`) também não gera aviso", () => {
+    expect(
+      shouldNotifyInbound({
+        ...base,
+        metadata: { raw_type: "chat", importada_do_historico: true, fromMe: false },
+      }),
+    ).toBe(false);
+    // Só o booleano `true` vale: "false" e a string não calam o aviso.
+    expect(shouldNotifyInbound({ ...base, metadata: { importada_do_historico: false } })).toBe(true);
+    expect(shouldNotifyInbound({ ...base, metadata: { importada_do_historico: "true" } })).toBe(true);
+  });
+
   it("pula a marca na forma booleana — é a mesma linha no jsonb", () => {
     expect(shouldNotifyInbound({ ...base, metadata: { historico_importado: true } })).toBe(false);
   });
