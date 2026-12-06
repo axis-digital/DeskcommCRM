@@ -1688,6 +1688,7 @@ jobs:
         conversoes-ga4.spec.ts
         inbox-responder-citando.spec.ts
         lote-no-quadro-do-funil.spec.ts
+        w1-leitura-da-interface.spec.ts
 
       # ─── FORA_DO_CI — as que ficaram fora, e o motivo de cada uma ───
       #
