@@ -40,7 +40,6 @@ function payload(): ExportPayload {
     no_local_footprint: true,
     contact: null,
     consents: [],
-    site_events: [],
     conversations: [],
     messages_count_total: 0,
     messages_recent: [],
