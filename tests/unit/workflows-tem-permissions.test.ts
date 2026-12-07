@@ -61,6 +61,10 @@ const ESCRITA_JUSTIFICADA: Record<string, string> = {
   "acolhida.yml::pull-requests: write":
     "comenta a acolhida no PR de fork; é o ÚNICO escopo do workflow (o bloco zera o resto), " +
     "e o job não faz checkout nem usa action nenhuma — ver tests/unit/acolhida-nao-toca-no-fork.test.ts",
+  "espelhar-tag-base.yml::contents: write":
+    "só no fork: cria pela API a tag vX.Y.Z da release da upstream que a main já contém, para o " +
+    "agente da VPS confirmar a versão (hostgator-setup-kit/_runtime.sh). Roda em push na main, " +
+    "não executa código de PR, e tag criada com o GITHUB_TOKEN não dispara workflow nenhum",
 };
 
 interface Workflow {

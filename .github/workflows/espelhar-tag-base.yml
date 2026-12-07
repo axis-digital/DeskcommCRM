@@ -1,0 +1,51 @@
+name: Espelhar tag base da upstream
+
+# Só no fork. A imagem do fork declara APP_VERSION = última release da upstream
+# contida na main (publish-image.yml, "Resolver APP_VERSION"), e o agente da VPS
+# só confirma a execução quando a tag vX.Y.Z existe no `origin` — o fork — e é
+# ancestral da revisão da imagem (hostgator-setup-kit/_runtime.sh). Este job cria
+# essa tag a cada push na main, então o rodapé avança sozinho a cada sync de
+# release da upstream. Tag criada com o GITHUB_TOKEN não dispara workflow: não há
+# build de tag nem :stable movida. Ver docs/axis-fork.md.
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: espelhar-tag-base
+  cancel-in-progress: false
+
+jobs:
+  espelhar:
+    if: github.repository != 'melgarafael/DeskcommCRM'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Criar no fork a tag da última release da upstream contida na main
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          base="$(bash scripts/versao-base-da-upstream.sh)"
+          if [ -z "$base" ]; then
+            echo "::warning::nenhuma release da upstream contida na main"
+            exit 0
+          fi
+          versao="${base%% *}"
+          commit="${base##* }"
+          if gh api "repos/${GITHUB_REPOSITORY}/git/ref/tags/v${versao}" >/dev/null 2>&1; then
+            echo "v${versao} já existe no fork"
+            exit 0
+          fi
+          gh api "repos/${GITHUB_REPOSITORY}/git/refs" \
+            -f ref="refs/tags/v${versao}" -f sha="${commit}" >/dev/null
+          echo "criada v${versao} -> ${commit}"
