@@ -39,7 +39,6 @@ import {
   GOV_CONV_UNASSIGNED,
   GOV_MANAGER,
   GOV_ORG,
-  GOV_SESSION,
   GOV_VIEWER,
   countAs,
   seedGov,
@@ -52,6 +51,7 @@ const NOTA_OUTRA = "d0d0d0d0-0478-4000-8000-000000000003";
 
 const ORG_2 = "d0d0d0d0-0478-4000-8000-000000000010";
 const CONV_2 = "d0d0d0d0-0478-4000-8000-000000000011";
+const SESSAO_2 = "d0d0d0d0-0478-4000-8000-000000000012";
 
 const contar = (id: string) =>
   `select count(*) from public.conversation_notes where id = '${id}';`;
@@ -64,8 +64,11 @@ beforeAll(() => {
     insert into public.organizations (id, slug, display_name, legal_name)
       values ('${ORG_2}', 'org-2-0478', 'outra org', 'outra org')
       on conflict (id) do nothing;
+    insert into public.channel_sessions (id, organization_id, waha_session_name, webhook_secret_encrypted)
+      values ('${SESSAO_2}', '${ORG_2}', 'org-2-0478', '\\x00'::bytea)
+      on conflict (id) do nothing;
     insert into public.conversations (id, organization_id, contact_id, channel_session_id, status)
-      values ('${CONV_2}', '${ORG_2}', '${GOV_CONTACT_1}', '${GOV_SESSION}', 'open')
+      values ('${CONV_2}', '${ORG_2}', '${GOV_CONTACT_1}', '${SESSAO_2}', 'open')
       on conflict (id) do nothing;
 
     insert into public.conversation_notes

@@ -221,6 +221,7 @@ test("dono liga o GA4, testa a conexão, e o ganho chega ao GA4 com o client_id 
     const webhook = await page.request.post(`/api/v1/webhooks/waha/${nascimento.webhook_token}`, {
       data: {
         event: "message",
+        me: { id: "5531900000100@c.us" },
         session: nascimento.session_name,
         payload: {
           id: `e2e-ga4-${sufixo}`,

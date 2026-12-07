@@ -106,8 +106,8 @@ beforeAll(async () => {
     [OUTRA_SESSAO, OUTRA_ORG, "sessao-9909-b"],
   ]) {
     await pool.query(
-      `insert into channel_sessions (id, organization_id, waha_session_name, status, webhook_secret_encrypted)
-       values ($1, $2, $3, 'WORKING', '\\x00'::bytea) on conflict (id) do nothing`,
+      `insert into channel_sessions (id, organization_id, waha_session_name, status, webhook_secret_encrypted, phone_number)
+       values ($1, $2, $3, 'WORKING', '\\x00'::bytea, '5531' || (floor(random() * 900000000) + 100000000)::bigint::text) on conflict (id) do nothing`,
       [id, org, nome],
     );
   }
@@ -448,8 +448,8 @@ describe("fn_historico_reservar_midias (9910)", () => {
       [S_SUSP, R3, "s-susp", "WORKING"],
     ]) {
       await pool.query(
-        `insert into channel_sessions (id, organization_id, waha_session_name, status, webhook_secret_encrypted)
-         values ($1, $2, $3, $4, '\\x00'::bytea) on conflict (id) do nothing`,
+        `insert into channel_sessions (id, organization_id, waha_session_name, status, webhook_secret_encrypted, phone_number)
+         values ($1, $2, $3, $4, '\\x00'::bytea, '5531' || (floor(random() * 900000000) + 100000000)::bigint::text) on conflict (id) do nothing`,
         [id, org, nome, status],
       );
     }
@@ -622,8 +622,8 @@ describe("fn_historico_aplicar_midia e fn_historico_contar_tentativa (9910): pat
       [AP_ORG],
     );
     await pool.query(
-      `insert into channel_sessions (id, organization_id, waha_session_name, status, webhook_secret_encrypted)
-       values ($1, $2, 'ap', 'WORKING', '\\x00'::bytea) on conflict (id) do nothing`,
+      `insert into channel_sessions (id, organization_id, waha_session_name, status, webhook_secret_encrypted, phone_number)
+       values ($1, $2, 'ap', 'WORKING', '\\x00'::bytea, '5531' || (floor(random() * 900000000) + 100000000)::bigint::text) on conflict (id) do nothing`,
       [AP_SESSAO, AP_ORG],
     );
   });
@@ -793,8 +793,8 @@ describe("fn_historico_solicitar_midia (9911): pedido atômico", () => {
       [P_ORG],
     );
     await pool.query(
-      `insert into channel_sessions (id, organization_id, waha_session_name, status, webhook_secret_encrypted)
-       values ($1, $2, 'pedido', 'WORKING', '\\x00'::bytea) on conflict (id) do nothing`,
+      `insert into channel_sessions (id, organization_id, waha_session_name, status, webhook_secret_encrypted, phone_number)
+       values ($1, $2, 'pedido', 'WORKING', '\\x00'::bytea, '5531' || (floor(random() * 900000000) + 100000000)::bigint::text) on conflict (id) do nothing`,
       [P_SESSAO, P_ORG],
     );
   });
@@ -999,8 +999,8 @@ describe("fn_historico_reservar_midias (9911): rodízio com mais canais que o lo
     );
     for (const [i, id] of canais.entries()) {
       await pool.query(
-        `insert into channel_sessions (id, organization_id, waha_session_name, status, webhook_secret_encrypted)
-         values ($1, $2, $3, 'WORKING', '\\x00'::bytea) on conflict (id) do nothing`,
+        `insert into channel_sessions (id, organization_id, waha_session_name, status, webhook_secret_encrypted, phone_number)
+         values ($1, $2, $3, 'WORKING', '\\x00'::bytea, '5531' || (floor(random() * 900000000) + 100000000)::bigint::text) on conflict (id) do nothing`,
         [id, RZ_ORG, `rz-${i}`],
       );
     }

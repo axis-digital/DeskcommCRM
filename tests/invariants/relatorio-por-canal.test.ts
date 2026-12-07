@@ -64,7 +64,7 @@ beforeAll(() => {
 
     insert into public.channel_sessions (id, organization_id, waha_session_name, webhook_secret_encrypted, display_name, archived_at) values
       ('${S1}',     '${ORG}',   'r2390-s1',     '\\x00'::bytea, 'Numero Um',   null),
-      ('${S2}',     '${ORG}',   'r2390-s2',     '\\x00'::bytea, 'Numero Dois', '${IN}'),
+      ('${S2}',     '${ORG}',   'r2390-s2',     '\\x00'::bytea, 'Numero Dois', null),
       ('${S_ORG2}', '${ORG_2}', 'r2390-s-org2', '\\x00'::bytea, 'Outra Org',   null);
 
     insert into public.contacts (id, organization_id, display_name) values
@@ -94,6 +94,10 @@ beforeAll(() => {
       ('${ORG}', '${CV3}', '${S2}', '${CT3}', 'text', 'outbound', 'ai',   null,         '2026-07-10T12:00:05+00'),
       ('${ORG_2}', '${CV_ORG2}', '${S_ORG2}', '${CT_ORG2}', 'text', 'inbound',  'crm',  null,           '${IN}'),
       ('${ORG_2}', '${CV_ORG2}', '${S_ORG2}', '${CT_ORG2}', 'text', 'outbound', 'user', '${MANAGER_2}', '2026-07-10T12:00:20+00');
+
+    -- Desde a 9914 canal arquivado não recebe escrita: a sessão nasce ativa, ganha o histórico
+    -- e só então é arquivada — a mesma ordem em que isso acontece na vida real.
+    update public.channel_sessions set archived_at = '${IN}' where id = '${S2}';
   `);
 });
 

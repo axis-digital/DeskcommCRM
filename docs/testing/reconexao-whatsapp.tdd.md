@@ -77,7 +77,7 @@ incluindo o módulo opcional de ouvidoria, para preservar tabelas já tipadas.
 
 **PASS em 05/12/2026, 14,7 s**, app de produção, navegador e Supabase reais.
 [Evidências](../../evidence/reconexao-preserva-historico/README.txt): quatro screenshots
-e recibo com os mesmos IDs antes/depois. O polling é bloqueado durante a primeira
+e recibo com os mesmos IDs antes/depois: `evidence/reconexao-preserva-historico/01-canal-com-historico.png` (canal com histórico), `evidence/reconexao-preserva-historico/02-mesmo-numero-recuperado.png` (mesmo número recuperado), `evidence/reconexao-preserva-historico/03-historico-e-nova-mensagem-juntos.png` (histórico e nova mensagem juntos) e `evidence/reconexao-preserva-historico/04-restauracao-explicita-configuracoes.png` (restauração explícita). O polling é bloqueado durante a primeira
 mensagem, provando recuperação pelo webhook sem depender da tela.
 
 A identidade do aparelho é simulada pelo receptor HTTP com estado. O contrato de

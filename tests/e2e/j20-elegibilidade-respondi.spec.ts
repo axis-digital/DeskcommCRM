@@ -182,6 +182,7 @@ test.describe("J20.6 — a submissão do Respondi autoriza a IA", () => {
         headers: { "content-type": "application/json" },
         body: JSON.stringify({
           event: "message",
+          me: { id: "5531900000101@c.us" },
           session,
           payload: {
             id: `false_${respChatId}_J206A${Date.now()}`,
@@ -213,6 +214,7 @@ test.describe("J20.6 — a submissão do Respondi autoriza a IA", () => {
         headers: { "content-type": "application/json" },
         body: JSON.stringify({
           event: "message",
+          me: { id: "5531900000101@c.us" },
           session,
           payload: {
             id: `false_${ctrlChatId}_J206B${Date.now()}`,
