@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # Imprime "<versão> <commit>" da última release da upstream contida em HEAD,
 # ou nada quando não há nenhuma. Só o fork (axis-digital) usa: a imagem dele
-# passa a declarar APP_VERSION = essa versão, e o workflow espelhar-tag-base
-# cria a mesma tag no fork. Com as duas coisas, o agente da VPS confirma a
-# execução e o rodapé mostra "Versão X.Y.Z · Personalizada". Ver
+# passa a declarar APP_VERSION = essa versão, e o agente da VPS confere a tag
+# na upstream (hostgator-setup-kit/_runtime.sh). Com as duas coisas, ele
+# confirma a execução e o rodapé mostra "Versão X.Y.Z · Personalizada". Ver
 # docs/axis-fork.md, seção "Versão base no rodapé".
 set -euo pipefail
 
