@@ -22,6 +22,9 @@ const h = vi.hoisted(() => ({
   avancoPorRodada: 0,
   /** Status que a rodada dublada devolve, por id de importação (padrão: rodando). */
   statusDaRodada: {} as Record<string, string>,
+  /** A rodada dublada anda o cursor na tabela (como a real), apagando a trava. */
+  avancaCursor: false,
+  gravacoes: 0,
 }));
 
 vi.mock("@/lib/auth/cron-auth", () => ({ autorizaCron: () => h.autoriza }));
@@ -30,12 +33,22 @@ const auditEspiao = vi.hoisted(() => vi.fn());
 vi.mock("@/lib/audit", () => ({ audit: auditEspiao }));
 vi.mock("@/lib/channels/historico/rodada", () => ({
   TETO_PADRAO: { conversas: 3, mensagens: 300, chamadas: 20 },
-  rodarUmaRodada: vi.fn(async (_admin: unknown, id: string, teto: unknown, opcoes?: { prazo?: number }) => {
-    h.rodadas.push({ id, teto, opcoes });
-    if (h.avancoPorRodada) vi.setSystemTime(Date.now() + h.avancoPorRodada);
-    if (h.rodadaLanca) throw new Error(h.rodadaLanca);
-    return { status: h.statusDaRodada[id] ?? "rodando", gravadas: 1, existentes: 0 };
-  }),
+  rodarUmaRodada: vi.fn(
+    async (_admin: unknown, id: string, teto: unknown, opcoes?: { prazo?: number }) => {
+      h.rodadas.push({ id, teto, opcoes });
+      if (h.avancoPorRodada) vi.setSystemTime(Date.now() + h.avancoPorRodada);
+      if (h.avancaCursor) {
+        const l = h.tabela.find((x) => x.id === id)!;
+        const c = l.cursor as { indiceConversa: number; offsetMensagens: number; desde?: number };
+        l.cursor = { indiceConversa: c.indiceConversa + 3, offsetMensagens: 0, desde: c.desde };
+        l.updated_at = `2026-10-20T11:00:${String(++h.gravacoes).padStart(2, "0")}.000Z`;
+        const fim = h.statusDaRodada[id];
+        if (fim && fim !== "rodando") l.status = fim;
+      }
+      if (h.rodadaLanca) throw new Error(h.rodadaLanca);
+      return { status: h.statusDaRodada[id] ?? "rodando", gravadas: 1, existentes: 0 };
+    },
+  ),
 }));
 // Os passos da queda (Spec 32) têm o próprio teste: aqui só importa que o cron os chame
 // e que a falha de um deles não tire as rodadas.
@@ -52,7 +65,11 @@ vi.mock("@/lib/channels/historico/quedas", () => ({
 // A mídia do histórico (#87) tem o próprio teste (historico-midia-drenagem): aqui só
 // importa que o cron a chame DEPOIS das rodadas, com o prazo, e que falha dela não tire a resposta.
 const midiaEspiao = vi.hoisted(() => ({
-  backfill: vi.fn(async (_admin: unknown) => ({ organizacoes: 0, marcadas: 0, erros: [] as unknown[] })),
+  backfill: vi.fn(async (_admin: unknown) => ({
+    organizacoes: 0,
+    marcadas: 0,
+    erros: [] as unknown[],
+  })),
   drenar: vi.fn(async (_admin: unknown, _opcoes: { prazo?: number }) => ({ baixadas: 0 })),
   ordem: [] as string[],
 }));
@@ -60,7 +77,9 @@ vi.mock("@/lib/channels/historico/midia", () => ({
   prepararBackfillDeMidia: midiaEspiao.backfill,
   drenarMidiasPendentes: midiaEspiao.drenar,
 }));
-vi.mock("@/lib/channels/historico/avisos-da-queda", () => ({ fecharAvisosDeClienteRespondido: vi.fn(async () => 0) }));
+vi.mock("@/lib/channels/historico/avisos-da-queda", () => ({
+  fecharAvisosDeClienteRespondido: vi.fn(async () => 0),
+}));
 vi.mock("@/lib/supabase/admin", () => ({
   createAdminClient: () => ({
     from: (t: string) => {
@@ -69,7 +88,9 @@ vi.mock("@/lib/supabase/admin", () => ({
         const filtros: Record<string, unknown> = {};
         const rodar = async () => {
           const alvo = h.tabela.filter((l) =>
-            Object.entries(filtros).every(([k, v]) => (k === "organizations.status" ? true : l[k] === v)),
+            Object.entries(filtros).every(([k, v]) =>
+              k === "organizations.status" ? true : l[k] === v,
+            ),
           );
           if (op === "update") {
             h.updates.push({ payload: payload!, filtros: { ...filtros } });
@@ -83,10 +104,14 @@ vi.mock("@/lib/supabase/admin", () => ({
         };
         const q: Record<string, unknown> = {
           select: () => q,
-          eq: (k: string, v: unknown) => { filtros[k] = v; return q; },
+          eq: (k: string, v: unknown) => {
+            filtros[k] = v;
+            return q;
+          },
           order: () => q,
           limit: () => q,
-          then: (res: (v: unknown) => unknown, rej: (e: unknown) => unknown) => rodar().then(res, rej),
+          then: (res: (v: unknown) => unknown, rej: (e: unknown) => unknown) =>
+            rodar().then(res, rej),
         };
         return q;
       };
@@ -96,7 +121,8 @@ vi.mock("@/lib/supabase/admin", () => ({
 }));
 
 const { GET } = await import("@/app/api/v1/cron/historico-import/route");
-const { MARGEM_PARA_CHAMADA_MS, PRAZO_DA_CHAMADA_MS } = await import("@/lib/channels/historico/prazo");
+const { MARGEM_PARA_CHAMADA_MS, PASSADAS_POR_CHAMADA, PRAZO_DA_CHAMADA_MS, RESERVA_DA_MIDIA_MS } =
+  await import("@/lib/channels/historico/prazo");
 const chamar = () => GET(new Request("http://localhost/api/v1/cron/historico-import") as never);
 const linha = (id: string, extra: Linha = {}): Linha => ({
   id,
@@ -119,6 +145,8 @@ beforeEach(() => {
   h.aposSelect = null;
   h.avancoPorRodada = 0;
   h.statusDaRodada = {};
+  h.avancaCursor = false;
+  h.gravacoes = 0;
   midiaEspiao.backfill.mockClear();
   midiaEspiao.drenar.mockClear();
   midiaEspiao.ordem.length = 0;
@@ -144,7 +172,12 @@ describe("cron da importação do histórico (#999)", () => {
   });
 
   it("roda UMA rodada de cada importação rodando, com o teto padrão", async () => {
-    h.tabela = [linha("a"), linha("b"), linha("c", { status: "previa" }), linha("d", { status: "concluida" })];
+    h.tabela = [
+      linha("a"),
+      linha("b"),
+      linha("c", { status: "previa" }),
+      linha("d", { status: "concluida" }),
+    ];
     const r = await chamar();
     expect(r.status).toBe(200);
     expect(h.rodadas.map((x) => x.id)).toEqual(["a", "b"]);
@@ -190,9 +223,16 @@ describe("cron da importação do histórico (#999)", () => {
     h.tabela = [linha("a")];
     await chamar();
     const trava = h.updates[0]!;
-    expect(trava.filtros).toMatchObject({ id: "a", organization_id: "org", status: "rodando", updated_at: "2026-10-20T10:00:00.000Z" });
+    expect(trava.filtros).toMatchObject({
+      id: "a",
+      organization_id: "org",
+      status: "rodando",
+      updated_at: "2026-10-20T10:00:00.000Z",
+    });
     expect(trava.payload.cursor).toMatchObject({ indiceConversa: 2, offsetMensagens: 0, desde: 1 });
-    expect(Date.parse((trava.payload.cursor as { trava_ate: string }).trava_ate)).toBeGreaterThan(Date.now());
+    expect(Date.parse((trava.payload.cursor as { trava_ate: string }).trava_ate)).toBeGreaterThan(
+      Date.now(),
+    );
   });
 
   it("importação com trava vigente fica de fora; trava vencida é retomada", async () => {
@@ -220,7 +260,9 @@ describe("cron da importação do histórico (#999)", () => {
     h.tabela = [linha("a"), linha("b"), linha("c")];
     h.statusDaRodada = { a: "concluida", b: "erro" };
     await chamar();
-    expect(auditEspiao.mock.calls.map(([e]) => [e.action, e.resourceId, e.metadata?.importacao_id])).toEqual([
+    expect(
+      auditEspiao.mock.calls.map(([e]) => [e.action, e.resourceId, e.metadata?.importacao_id]),
+    ).toEqual([
       ["channel.historico_import_completed", "s-a", "a"],
       ["channel.historico_import_failed", "s-b", "b"],
     ]);
@@ -229,9 +271,19 @@ describe("cron da importação do histórico (#999)", () => {
 
   it("depois das rodadas, marca o backfill e drena a mídia do histórico com o prazo da chamada (#87)", async () => {
     h.tabela = [linha("a")];
-    midiaEspiao.backfill.mockImplementation(async () => (midiaEspiao.ordem.push("backfill"), { organizacoes: 1, marcadas: 4, erros: [] as unknown[] }));
-    midiaEspiao.drenar.mockImplementation(async () => (midiaEspiao.ordem.push("drenar"), { baixadas: 3 }));
-    h.aposSelect = () => midiaEspiao.ordem.push("rodadas-lidas");
+    midiaEspiao.backfill.mockImplementation(
+      async () => (
+        midiaEspiao.ordem.push("backfill"),
+        { organizacoes: 1, marcadas: 4, erros: [] as unknown[] }
+      ),
+    );
+    midiaEspiao.drenar.mockImplementation(
+      async () => (midiaEspiao.ordem.push("drenar"), { baixadas: 3 }),
+    );
+    // só a leitura do lote: depois de cada rodada a linha é relida (vazão)
+    h.aposSelect = () => {
+      if (!midiaEspiao.ordem.includes("rodadas-lidas")) midiaEspiao.ordem.push("rodadas-lidas");
+    };
 
     const r = await chamar();
 
@@ -239,7 +291,11 @@ describe("cron da importação do histórico (#999)", () => {
     expect(h.rodadas.map((x) => x.id)).toEqual(["a"]);
     const opcoes = midiaEspiao.drenar.mock.calls[0]![1];
     expect(opcoes.prazo).toBe(h.rodadas[0]!.opcoes!.prazo); // o MESMO prazo da chamada
-    expect((await r.json()).data.midia).toEqual({ marcadas: 4, erros_do_backfill: 0, drenagem: { baixadas: 3 } });
+    expect((await r.json()).data.midia).toEqual({
+      marcadas: 4,
+      erros_do_backfill: 0,
+      drenagem: { baixadas: 3 },
+    });
   });
 
   it("sem rodada rodando a drenagem ainda anda (a importação ao parear não tem rodada)", async () => {
@@ -285,5 +341,88 @@ describe("cron da importação do histórico (#999)", () => {
     expect(r.status).toBe(200);
     expect(h.rodadas.map((x) => x.id)).toEqual(["a", "b"]);
     expect((await r.json()).data).toMatchObject({ falhas: 2 });
+  });
+  describe("vazão: rodadas encadeadas enquanto sobra tempo (Locktec, 04/12: 3 conversas por minuto)", () => {
+    it("com tempo sobrando, roda a mesma importação de novo, alternando entre elas", async () => {
+      vi.useFakeTimers({ toFake: ["Date"] });
+      h.tabela = [linha("a"), linha("b")];
+      h.avancaCursor = true;
+      h.avancoPorRodada = 2_000;
+      const inicio = Date.now();
+
+      const r = await chamar();
+
+      // Passadas extras só começam com prazo - reserva da mídia - agora >= margem.
+      expect(h.rodadas.map((x) => x.id)).toEqual(["a", "b", "a", "b", "a", "b"]);
+      const prazo = inicio + PRAZO_DA_CHAMADA_MS;
+      expect(h.rodadas.slice(0, 2).map((x) => x.opcoes?.prazo)).toEqual([prazo, prazo]);
+      expect(new Set(h.rodadas.slice(2).map((x) => x.opcoes?.prazo))).toEqual(
+        new Set([prazo - RESERVA_DA_MIDIA_MS]),
+      );
+      expect((await r.json()).data).toMatchObject({ rodadas: 6 });
+    });
+
+    it("toda rodada extra trava de novo, pelo updated_at que a rodada anterior gravou", async () => {
+      vi.useFakeTimers({ toFake: ["Date"] });
+      h.tabela = [linha("a")];
+      h.avancaCursor = true;
+      h.avancoPorRodada = 2_000;
+
+      await chamar();
+
+      const travas = h.updates.filter(
+        (u) => (u.payload.cursor as { trava_ate?: string } | undefined)?.trava_ate,
+      );
+      expect(travas.length).toBe(h.rodadas.length);
+      expect(travas[1]!.filtros).toMatchObject({
+        id: "a",
+        status: "rodando",
+        updated_at: "2026-10-20T11:00:01.000Z",
+      });
+    });
+
+    it("a drenagem da mídia fica com a reserva: as extras não comem o tempo dela", async () => {
+      vi.useFakeTimers({ toFake: ["Date"] });
+      h.tabela = [linha("a")];
+      h.avancaCursor = true;
+      h.avancoPorRodada = 4_000;
+      let folgaNaDrenagem = 0;
+      midiaEspiao.drenar.mockImplementationOnce(async (_admin, opcoes) => {
+        folgaNaDrenagem = opcoes.prazo! - Date.now();
+        return { baixadas: 0 };
+      });
+
+      await chamar();
+
+      expect(h.rodadas.length).toBeGreaterThan(1);
+      expect(folgaNaDrenagem).toBeGreaterThanOrEqual(RESERVA_DA_MIDIA_MS - h.avancoPorRodada);
+      expect(RESERVA_DA_MIDIA_MS).toBeGreaterThan(MARGEM_PARA_CHAMADA_MS);
+    });
+
+    it("rodada que não anda o cursor não se repete na mesma chamada", async () => {
+      vi.useFakeTimers({ toFake: ["Date"] });
+      h.tabela = [linha("a")];
+      h.avancoPorRodada = 1_000; // a dublada não anda o cursor
+      await chamar();
+      expect(h.rodadas.map((x) => x.id)).toEqual(["a"]);
+    });
+
+    it("importação que terminou (ou foi cancelada) na rodada não roda de novo", async () => {
+      vi.useFakeTimers({ toFake: ["Date"] });
+      h.tabela = [linha("a"), linha("b")];
+      h.avancaCursor = true;
+      h.avancoPorRodada = 1_000;
+      h.statusDaRodada = { a: "concluida" };
+      await chamar();
+      expect(h.rodadas.filter((x) => x.id === "a")).toHaveLength(1);
+      expect(h.rodadas.filter((x) => x.id === "b").length).toBeGreaterThan(1);
+    });
+
+    it("rodadas instantâneas param no teto de passadas, não num laço sem fim", async () => {
+      h.tabela = [linha("a")];
+      h.avancaCursor = true;
+      await chamar();
+      expect(h.rodadas).toHaveLength(PASSADAS_POR_CHAMADA);
+    });
   });
 });
