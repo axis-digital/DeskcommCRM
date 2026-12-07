@@ -30,6 +30,7 @@ git diff --name-only --diff-filter=A <sha7> origin/main -- supabase/migrations |
 | `hostgator-setup-kit/_common.sh`, `install.sh` | `COMPOSE_EXTRA_FILES` (overrides locais acrescentados em todo `docker compose` do kit). |
 | `scripts/axis-sync-upstream.sh` | Sync com o upstream (ver abaixo). |
 | `docs/brand/axis/` | Logo e símbolo oficiais (SVG + PNG prontos para subir em `/admin/marca`). |
+| `scripts/versao-base-da-upstream.sh`, `.github/workflows/espelhar-tag-base.yml`, passo "Resolver APP_VERSION" do `publish-image.yml` (+ entradas em `tests/unit/gatilho-dos-jobs-de-entrega.test.ts` e `workflows-tem-permissions.test.ts`) | Versão base no rodapé (ver seção abaixo). **No merge do upstream:** se ela reescrever o passo "Resolver APP_VERSION", reaplicar o ramo do fork. |
 | `components/ai/AgentEditor.tsx` (cabeçalho, 2 linhas de classe) | `flex-wrap` + `min-w-0` para o título e «Descartar»/«Salvar» caberem a 320 px (o spec `guardrails-cabem-na-tela.spec.ts` da upstream v1.133.0 reprova sem isso). **No merge do upstream:** se ela mexer nesse cabeçalho, manter o `flex-wrap`; se ela mesma corrigir, descartar a nossa e remover esta linha. |
 
 ## Receber atualização do upstream
@@ -109,6 +110,33 @@ Pontos de atenção no merge:
   `app/axis-theme.css` nos DOIS temas.
 - `pnpm typecheck` pode estourar a heap padrão do Node; o script usa
   `NODE_OPTIONS=--max-old-space-size=8192`.
+
+## Versão base no rodapé
+
+O agente da VPS (`hostgator-setup-kit/_runtime.sh`) só confirma a execução quando o
+`APP_VERSION` da imagem é semver **e** a tag `vX.Y.Z` existe no `origin` (este fork) **e** é
+ancestral da revisão da imagem. A imagem do fork carregava o SHA curto e o fork não tinha tags,
+então o rodapé ficava em "Versão ainda não confirmada".
+
+Agora, sem passo manual:
+
+1. A cada push na `main`, `scripts/versao-base-da-upstream.sh` acha a última release da upstream
+   contida no commit (grafo de commits em clone `tree:0`, cerca de 4 s).
+2. O `publish-image.yml` grava essa versão no `APP_VERSION` das imagens do fork. Tag build e
+   upstream não mudam. Sem release alcançável, cai no SHA curto com aviso no log.
+3. O `espelhar-tag-base.yml` cria a mesma tag no fork pela API, se ela ainda não existir. Tag
+   criada com o `GITHUB_TOKEN` não dispara workflow: não há build de tag nem `:stable` movida.
+
+Resultado esperado: "Versão 1.133.0 · Personalizada". No próximo sync que trouxer uma release
+nova da upstream, o rodapé avança sozinho no deploy seguinte. Os três serviços (app, worker,
+scheduler) precisam vir do mesmo build: revisão ou versão diferente entre eles vira `divergent`.
+
+Conferir:
+
+```bash
+git ls-remote --tags origin 'v*'   # a tag base existe no fork
+docker inspect --format '{{range .Config.Env}}{{println .}}{{end}}' <imagem> | grep APP_VERSION
+```
 
 ## Marca em runtime (não é código)
 

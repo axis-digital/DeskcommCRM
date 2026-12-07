@@ -204,6 +204,14 @@ const GATILHO_ESPERADO: Record<string, { condicao: string | null; efeito: string
       "três dias atrás mergeado com número duplicado, e a descoberta vira o `db push` de um " +
       "self-hoster.",
   },
+  "espelhar-tag-base.yml::espelhar": {
+    condicao: "github.repository != 'melgarafael/DeskcommCRM'",
+    efeito:
+      "Só o fork precisa dele: cria no fork a tag da última release da upstream contida na " +
+      "main. Sem ela o agente da VPS do fork não confirma a execução e o rodapé volta a " +
+      "'Versão ainda não confirmada'. Na upstream as tags nascem do release.yml, e este job " +
+      "criaria tag fora do corte.",
+  },
   "ci.yml::invariants-alcance": {
     condicao: null,
     efeito:
