@@ -55,6 +55,13 @@ collect_runtime_confirmation() {
   RUNTIME_REVISION=""; RUNTIME_VERSION=""; RUNTIME_BASE=""; RUNTIME_SELECTIONS=""
   # An isolated ref namespace: no checkout, existing tags or branches change.
   git fetch --quiet origin '+refs/tags/v*:refs/deskcomm-runtime-tags/v*' 2>/dev/null && RUNTIME_TAGS_OK=true
+  # Fork Axis: the fork has no release tags (GITHUB_TOKEN cannot create a tag on
+  # an upstream commit whose workflows differ). Its images declare the upstream
+  # release they contain, so the tags also come from the official upstream, into
+  # the same isolated namespace. The ancestor check below is unchanged.
+  # See docs/axis-fork.md, "Versão base no rodapé".
+  git fetch --quiet --no-tags "${DESKCOMM_UPSTREAM_TAGS_URL:-https://github.com/melgarafael/DeskcommCRM.git}" \
+    '+refs/tags/v*:refs/deskcomm-runtime-tags/v*' 2>/dev/null && RUNTIME_TAGS_OK=true
   local role services="" issues="" voice_ids published="${LATEST_TAG:-}"
   [[ "$published" =~ ^v?[0-9]+\.[0-9]+\.[0-9]+$ ]] || published=""
   for role in app worker scheduler; do
