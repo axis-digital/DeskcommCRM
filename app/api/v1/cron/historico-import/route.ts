@@ -58,6 +58,10 @@ import {
 } from "@/lib/channels/historico/quedas";
 import { drenarMidiasPendentes, prepararBackfillDeMidia } from "@/lib/channels/historico/midia";
 import { rodarUmaRodada, TETO_PADRAO } from "@/lib/channels/historico/rodada";
+import {
+  finalizarPassagemDoPareamento,
+  prepararPareamentosAguardando,
+} from "@/lib/channels/historico/pareamento";
 import { recursoOcioso } from "@/lib/cron/piso-ocioso";
 import { logger } from "@/lib/logger";
 import { STATUS_OPERANTE, ehOperante, statusDaOrgEmbutida } from "@/lib/organizacao/operante";
@@ -117,6 +121,7 @@ interface Linha {
   channel_session_id: string;
   cursor: Record<string, unknown> | null;
   updated_at: string;
+  origem?: string;
   organizations?: { status?: string | null } | Array<{ status?: string | null }> | null;
 }
 
@@ -169,6 +174,9 @@ async function handle(req: NextRequest): Promise<Response> {
     operantes = await organizacoesOperantes(admin);
   });
   for (const organizationId of operantes) {
+    await passo("preparar histórico do pareamento", async () => {
+      await prepararPareamentosAguardando(admin, organizationId);
+    });
     await passo("fechar avisos de cliente respondido", async () => {
       recuperacoes.avisosFechados += await fecharAvisosDeClienteRespondido(admin, organizationId);
     });
@@ -177,7 +185,9 @@ async function handle(req: NextRequest): Promise<Response> {
   const prazo = Date.now() + PRAZO_DA_CHAMADA_MS;
   const { data, error } = await admin
     .from("importacoes_de_historico")
-    .select("id, organization_id, channel_session_id, cursor, updated_at, organizations:organization_id!inner(status)")
+    .select(
+      "id, organization_id, channel_session_id, cursor, updated_at, origem, organizations:organization_id!inner(status)",
+    )
     .eq("status", "rodando")
     .eq("organizations.status", STATUS_OPERANTE)
     .order("updated_at", { ascending: true })
@@ -187,7 +197,9 @@ async function handle(req: NextRequest): Promise<Response> {
     return fail("internal_error", error.message, 500, { requestId });
   }
 
-  const linhas = ((data ?? []) as Linha[]).filter((l) => ehOperante(statusDaOrgEmbutida(l.organizations)));
+  const linhas = ((data ?? []) as Linha[]).filter((l) =>
+    ehOperante(statusDaOrgEmbutida(l.organizations)),
+  );
   let rodadas = 0;
   let puladas = 0;
   let falhas = 0;
@@ -204,7 +216,10 @@ async function handle(req: NextRequest): Promise<Response> {
     const { data: travou, error: erroDaTrava } = await admin
       .from("importacoes_de_historico")
       .update({
-        cursor: { ...(l.cursor ?? {}), trava_ate: new Date(agora.getTime() + TRAVA_MS).toISOString() },
+        cursor: {
+          ...(l.cursor ?? {}),
+          trava_ate: new Date(agora.getTime() + TRAVA_MS).toISOString(),
+        },
         updated_at: agora.toISOString(),
       } as never)
       .eq("id", l.id)
@@ -220,10 +235,17 @@ async function handle(req: NextRequest): Promise<Response> {
     rodadas++;
     try {
       const r = await rodarUmaRodada(admin, l.id, TETO_PADRAO, { prazo });
-      status[r.status] = (status[r.status] ?? 0) + 1;
-      if (r.status === "concluida" || r.status === "erro") {
+      const estado =
+        l.origem === "pareamento"
+          ? await finalizarPassagemDoPareamento(admin, l.organization_id, l.id, r.status)
+          : r.status;
+      status[estado] = (status[estado] ?? 0) + 1;
+      if (estado === "concluida" || estado === "erro") {
         void audit({
-          action: r.status === "concluida" ? "channel.historico_import_completed" : "channel.historico_import_failed",
+          action:
+            estado === "concluida"
+              ? "channel.historico_import_completed"
+              : "channel.historico_import_failed",
           organizationId: l.organization_id,
           resourceType: "channel_session",
           resourceId: l.channel_session_id,
@@ -262,7 +284,10 @@ async function handle(req: NextRequest): Promise<Response> {
     midia.drenagem = await drenarMidiasPendentes(admin, { prazo });
   });
 
-  return ok({ encontradas: linhas.length, rodadas, puladas, falhas, status, recuperacoes, midia }, { requestId });
+  return ok(
+    { encontradas: linhas.length, rodadas, puladas, falhas, status, recuperacoes, midia },
+    { requestId },
+  );
 }
 
 export const GET = handle;

@@ -1,0 +1,27 @@
+ RUN  v4.1.11 /root/worktrees/deskcomm-whatsapp-persistencia
+
+ ❯ |produto| lib/waha/identidade-da-sessao.test.ts (25 tests | 1 failed) 48ms
+     × replay da lápide usa o transporte do envelope e recupera a mensagem pendente 5ms
+
+⎯⎯⎯⎯⎯⎯⎯ Failed Tests 1 ⎯⎯⎯⎯⎯⎯⎯
+
+ FAIL  |produto| lib/waha/identidade-da-sessao.test.ts > identidade canônica antes da ingestão > replay da lápide usa o transporte do envelope e recupera a mensagem pendente
+ErroDeIdentidadeDoCanal: channel_session_replaced
+ ❯ conferirGeracao lib/waha/identidade-da-sessao.ts:171:13
+    169|       (envelope.session && envelope.session !== sessao.waha_session_na…
+    170|     ) {
+    171|       throw new ErroDeIdentidadeDoCanal("channel_session_replaced", 40…
+       |             ^
+    172|     }
+    173|     const piso = sessao.metadata.transporte_geracao_em;
+ ❯ Module.prepararSessaoDoEvento lib/waha/identidade-da-sessao.ts:181:3
+ ❯ lib/waha/identidade-da-sessao.test.ts:315:15
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/1]⎯
+
+
+ Test Files  1 failed (1)
+      Tests  1 failed | 24 passed (25)
+   Start at  00:20:42
+   Duration  1.73s (transform 891ms, setup 242ms, import 866ms, tests 48ms, environment 418ms)
+

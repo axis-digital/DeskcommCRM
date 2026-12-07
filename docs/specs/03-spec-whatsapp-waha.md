@@ -18,6 +18,56 @@ related_rules: T-07, W-01, W-02, W-03, W-04, W-05, W-06, W-07, W-08, W-09, W-10,
 
 ## 1. Visão Geral
 
+### Persistência do número e reconexão
+
+O vínculo permanente do atendimento é o ID do canal na organização, não o
+nome da sessão técnica no transporte. Excluir um canal com histórico o arquiva;
+reconectar o mesmo número confirmado recupera esse ID, suas conversas, mensagens
+e configurações. Número de outra organização nunca participa da recuperação.
+Um aparelho com outro número não pode rebatizar uma identidade já conhecida.
+
+`fn_confirmar_identidade_canal` resolve aliases no tenant e confirma o número
+em transação antes da ingestão e em cada rodada de importação. O boundary
+`lib/waha/identidade-da-sessao.ts` atende webhook, replay e a consulta de saúde;
+a recuperação não depende do polling da interface. Eventos de uma geração
+técnica anterior são recusados por nome e, quando informado, timestamp.
+
+A adoção preserva a configuração desejada e marca sua aplicação como pendente.
+O backend confirma configuração e grupos no transporte antes de liberar o
+atendimento; falha mantém a marca para nova tentativa. O DTO público da consulta
+de saúde não inclui o metadata interno de configuração.
+
+A API nomeia recusas com 409: `channel_number_changed` (outro aparelho),
+`channel_history_conflict` (vínculos ambíguos), `channel_identity_invalid`
+(alias inválido), `channel_session_archived` e `channel_session_replaced`
+(conexão removida/substituída). Falhas recuperáveis retornam 503:
+`connection_identity_pending` e `connection_configuration_pending`.
+Esses códigos estão no catálogo `lib/api/errors.ts`; erros SQL não saem na resposta.
+
+Para recuperar passado ainda ausente do CRM, a política de histórico deve ser
+escolhida antes do QR. A Central de Conexões permite reconectar um canal
+arquivado explicitamente, reaplicando a política original antes de iniciar.
+O histórico já salvo no CRM reaparece pelo vínculo recuperado e independe de
+reimportação do aparelho. Anexos só estão preservados depois da cópia no Storage.
+
+O marcador QR e a importação automática ficam no banco: `origem=pareamento`
+em `importacoes_de_historico`. O cron existente aguarda 90 segundos, processa
+passagens limitadas com cursor e retoma após reinício. Passagens completas são
+repetidas a cada cinco minutos, até duas sem novidades ou doze tentativas;
+falha não conta como passagem sem novidades. A tela mostra a espera, permite
+cancelar e acompanha a retomada. `WAHA_HISTORY_IMPORT_DAYS=0` mantém o agendamento
+automático desligado; não remove o histórico já salvo.
+
+Guardas no banco impedem novos vínculos de conversa/mensagem em canal arquivado
+e a troca direta do número de um canal com histórico. Deduplicação acontece
+antes de criar conversa, evitando linhas vazias. Canais antigos que já possuem
+históricos separados não são mesclados automaticamente: o conflito exige uma
+prévia de reconciliação, preservando todos os registros.
+
+Contrato de aceitação: `tests/invariants/identidade-do-numero-reconectado.test.ts`,
+`tests/invariants/historico-do-pareamento-duravel.test.ts` e
+`tests/e2e/reconexao-preserva-historico.spec.ts`.
+
 ### 1.1 Posição na arquitetura
 
 Esta spec implementa o **Sub-PRD 03**. Materializa, em código e schema, as 12 regras de negócio do domínio WhatsApp (W-01 a W-12), mais T-07 (`webhook_path_token` único global) e AT-07 (chunking de texto >4096). Toda decisão diferida pra Spec na §9 do PRD-03 é resolvida aqui.

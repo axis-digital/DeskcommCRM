@@ -28,6 +28,7 @@ import { logger } from "@/lib/logger";
 import { FalhaTransitoriaDeIngestao, PREFIXO_TRANSITORIA } from "@/lib/waha/falha-transitoria";
 import type { WahaEnvelope } from "@/lib/waha/envelope";
 import { dispatchWahaEvent } from "@/lib/waha/ingest";
+import { ErroDeIdentidadeDoCanal, prepararSessaoDoEvento } from "@/lib/waha/identidade-da-sessao";
 
 type Admin = Parameters<typeof dispatchWahaEvent>[0];
 type Sessao = Parameters<typeof dispatchWahaEvent>[1];
@@ -49,7 +50,10 @@ async function gravarDesfecho(
       .update(campos)
       .eq("id", logId);
     if (error) {
-      logger.warn("[waha.webhook] desfecho do evento não gravado", { log_id: logId, detail: error.message });
+      logger.warn("[waha.webhook] desfecho do evento não gravado", {
+        log_id: logId,
+        detail: error.message,
+      });
     }
   } catch (err) {
     logger.warn("[waha.webhook] desfecho do evento não gravado", {
@@ -67,8 +71,18 @@ export async function processarEventoWaha(
   logId: string | null,
 ): Promise<DesfechoDoEvento> {
   try {
-    await dispatchWahaEvent(admin, session, envelope, requestId);
+    const canonica = await prepararSessaoDoEvento(admin, session, envelope, undefined, requestId);
+    await dispatchWahaEvent(admin, canonica, envelope, requestId);
   } catch (err) {
+    if (err instanceof ErroDeIdentidadeDoCanal) {
+      const removida =
+        err.code === "channel_session_archived" || err.code === "channel_session_replaced";
+      await gravarDesfecho(admin, logId, {
+        status: "error",
+        error_message: `${removida ? "identidade:" : PREFIXO_TRANSITORIA} ${err.code}`,
+      });
+      return removida ? "desistiu" : "tentar_de_novo";
+    }
     if (err instanceof FalhaTransitoriaDeIngestao) {
       logger.warn("[waha.webhook] banco indisponível na ingestão — pedindo nova tentativa", {
         request_id: requestId,
@@ -83,8 +97,15 @@ export async function processarEventoWaha(
       return "tentar_de_novo";
     }
     const detalhe = err instanceof Error ? err.message : String(err);
-    logger.error("[waha.webhook] handler failed", { request_id: requestId, log_id: logId, detail: detalhe });
-    await gravarDesfecho(admin, logId, { status: "error", error_message: `handler: ${detalhe}`.slice(0, 500) });
+    logger.error("[waha.webhook] handler failed", {
+      request_id: requestId,
+      log_id: logId,
+      detail: detalhe,
+    });
+    await gravarDesfecho(admin, logId, {
+      status: "error",
+      error_message: `handler: ${detalhe}`.slice(0, 500),
+    });
     return "desistiu";
   }
   await gravarDesfecho(admin, logId, { status: "processed", error_message: null });

@@ -225,7 +225,7 @@ interface Importacao {
   dias: number | null;
   /** Ausentes nas linhas antigas (e nos dublês de teste): valem os padrões. */
   escopo?: EscopoDaImportacao | null;
-  origem?: "manual" | "queda" | null;
+  origem?: "manual" | "queda" | "pareamento" | null;
   desde?: string | null;
   ate?: string | null;
   cursor: Partial<CursorDaImportacao> | null;
@@ -472,6 +472,27 @@ export async function rodarUmaRodada(
     semTempo();
 
   try {
+    // O job pode ter sido criado antes da restauração. Cada rodada resolve de
+    // novo a âncora; uma lápide nunca recebe novas conversas ou mensagens.
+    const identidade = await admin.rpc(
+      "fn_confirmar_identidade_canal" as never,
+      {
+        p_org: imp.organization_id,
+        p_sessao: imp.channel_session_id,
+        p_numero: null,
+      } as never,
+    );
+    if (identidade.error || typeof identidade.data !== "string")
+      throw new Error("sessao_identidade_pendente");
+    if (identidade.data !== imp.channel_session_id) {
+      const { error } = await admin
+        .from("importacoes_de_historico")
+        .update({ channel_session_id: identidade.data } as never)
+        .eq("organization_id", imp.organization_id)
+        .eq("id", importacaoId);
+      if (error) throw new Error("importacao_identidade_pendente");
+      imp.channel_session_id = identidade.data;
+    }
     const canal = getWahaClient();
     if (!canal) throw new Error("canal_nao_configurado");
     const { data: sessao, error: erroDaSessao } = await admin

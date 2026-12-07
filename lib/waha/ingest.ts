@@ -2299,7 +2299,7 @@ async function handleSessionStatus(
   }
 
   // Fork Axis: pareamento novo (QR → WORKING) importa o histórico — ver lib/waha/historico.ts.
-  registrarStatusParaHistorico(admin as unknown as SupabaseClient, session, status);
+  await registrarStatusParaHistorico(admin as unknown as SupabaseClient, session, status);
 
   // ─── E agora alguém precisa SABER ────────────────────────────────────────
   //

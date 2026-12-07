@@ -88796,6 +88796,535 @@ grant execute on function public.fn_historico_reservar_midias(int, int) to servi
 
 notify pgrst, 'reload schema';
 
+-- ---- Identidade e histórico: funções 9913, 9914 e 9915 ----
+create or replace function public.fn_adotar_sessao_arquivada(p_org uuid, p_nova uuid, p_numero text)
+returns uuid language plpgsql security definer set search_path = public as $fn$
+declare
+  nova public.channel_sessions;
+  velha public.channel_sessions;
+begin
+  if p_org is null or p_nova is null or p_numero is null or btrim(p_numero) = '' then
+    return null;
+  end if;
+
+  perform pg_advisory_xact_lock(hashtextextended(p_org::text, 2282));
+
+  select * into nova from public.channel_sessions
+   where organization_id = p_org and id = p_nova and provider = 'waha'
+     and archived_at is null and phone_number is null
+   for update;
+  if not found then return null; end if;
+
+  -- Sessão que já tem vida própria não é lápide: não adota (a mescla é outro procedimento).
+  if exists (select 1 from public.conversations where organization_id = p_org and channel_session_id = nova.id)
+     or exists (select 1 from public.messages where organization_id = p_org and channel_session_id = nova.id)
+     or exists (select 1 from public.importacoes_de_historico where organization_id = p_org and channel_session_id = nova.id)
+  then return null; end if;
+
+  select * into velha from public.channel_sessions
+   where organization_id = p_org and provider = 'waha' and phone_number = p_numero
+     and archived_at is not null and id <> nova.id
+   order by archived_at desc, id
+   limit 1
+   for update;
+  if not found then return null; end if;
+
+  -- Número já vivo em outro canal ativo: deixa a trava de número único falar na rota.
+  if exists (select 1 from public.channel_sessions
+              where organization_id = p_org and phone_number = p_numero and archived_at is null) then
+    return null;
+  end if;
+
+  -- 1) A nova vira lápide (libera nome e token, que são UNIQUE) e sai da contagem de canais ativos.
+  update public.channel_sessions
+     set waha_session_name = 'adotada_' || replace(gen_random_uuid()::text, '-', ''),
+         webhook_path_token = replace(gen_random_uuid()::text, '-', ''),
+         archived_at = now(),
+         status = 'STOPPED',
+         status_reason = 'adotada_por_sessao_arquivada',
+         metadata = nova.metadata || jsonb_build_object('adotada_por', velha.id),
+         updated_at = now()
+   where organization_id = p_org and id = nova.id;
+
+  -- 2) A arquivada assume o transporte e volta a viver. `disabled` cai: quem reconectou quer o canal ligado.
+  update public.channel_sessions
+     set waha_session_name = nova.waha_session_name,
+         webhook_path_token = nova.webhook_path_token,
+         webhook_secret_encrypted = nova.webhook_secret_encrypted,
+         engine = nova.engine,
+         status = nova.status,
+         status_reason = null,
+         last_status_change_at = now(),
+         consecutive_health_fails = 0,
+         archived_at = null,
+         metadata = (velha.metadata - 'disabled')
+                    || case when nova.metadata ? 'guardar_historico'
+                            then jsonb_build_object('guardar_historico', nova.metadata -> 'guardar_historico')
+                            else '{}'::jsonb end,
+         updated_at = now()
+   where organization_id = p_org and id = velha.id;
+
+  -- 3) O recibo de conexão passa a apontar para a linha viva (o replay da chave idempotente devolve ela).
+  update public.channel_connection_requests set channel_session_id = velha.id
+   where organization_id = p_org and channel_session_id = nova.id;
+
+  return velha.id;
+exception when unique_violation then
+  -- Corrida com outro pareamento do mesmo número: a transação inteira desfaz e a rota segue sem adotar.
+  return null;
+end;
+$fn$;
+
+create or replace function public.fn_confirmar_identidade_canal(
+  p_org uuid, p_sessao uuid, p_numero text default null
+) returns uuid language plpgsql security definer set search_path = public as $fn$
+declare
+  alvo public.channel_sessions;
+  origem public.channel_sessions;
+  anterior public.channel_sessions;
+  numero text := nullif(regexp_replace(coalesce(p_numero, ''), '\D', '', 'g'), '');
+  proximo text;
+  vistos uuid[] := '{}'::uuid[];
+  atual uuid := p_sessao;
+  recuperada uuid;
+  quantidade integer;
+begin
+  if p_org is null or p_sessao is null then
+    raise exception 'channel_identity_invalid' using errcode = '23503';
+  end if;
+  if p_numero is not null and (numero is null or numero !~ '^[1-9][0-9]{7,14}$') then
+    raise exception 'channel_identity_invalid' using errcode = '22023';
+  end if;
+  -- Mesma trava da reserva/adoção. Transações de um tenant não disputam a de outro.
+  perform pg_advisory_xact_lock(hashtextextended(p_org::text, 2282));
+  loop
+    if atual = any(vistos) or cardinality(vistos) >= 16 then
+      raise exception 'channel_identity_invalid' using errcode = '23503';
+    end if;
+    vistos := array_append(vistos, atual);
+    select * into alvo from public.channel_sessions
+     where id = atual and organization_id = p_org for update;
+    if not found then
+      raise exception 'channel_identity_invalid' using errcode = '23503';
+    end if;
+    proximo := alvo.metadata ->> 'adotada_por';
+    if proximo is null then exit; end if;
+    if proximo !~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' then
+      raise exception 'channel_identity_invalid' using errcode = '23503';
+    end if;
+    atual := proximo::uuid;
+  end loop;
+  if alvo.archived_at is not null then
+    raise exception 'channel_session_archived' using errcode = '55000';
+  end if;
+  if numero is null or alvo.provider <> 'waha' then return alvo.id; end if;
+  if nullif(regexp_replace(coalesce(alvo.phone_number, ''), '\D', '', 'g'), '') is not null then
+    if regexp_replace(alvo.phone_number, '\D', '', 'g') <> numero then
+      raise exception 'channel_number_changed' using errcode = '23514';
+    end if;
+    return alvo.id;
+  end if;
+  if exists(select 1 from public.channel_sessions
+             where organization_id = p_org and id <> alvo.id and archived_at is null
+               and regexp_replace(coalesce(phone_number, ''), '\D', '', 'g') = numero) then
+    raise exception 'channel_history_conflict' using errcode = '23505';
+  end if;
+  select count(*) into quantidade from public.channel_sessions
+   where organization_id = p_org and provider = 'waha' and id <> alvo.id
+     and archived_at is not null and metadata ->> 'adotada_por' is null
+     and regexp_replace(coalesce(phone_number, ''), '\D', '', 'g') = numero;
+  if quantidade > 1 then
+    raise exception 'channel_history_conflict' using errcode = '23514';
+  end if;
+  if quantidade = 1 then
+    origem := alvo;
+    select * into anterior from public.channel_sessions
+     where organization_id = p_org and provider = 'waha' and id <> alvo.id
+       and archived_at is not null and metadata ->> 'adotada_por' is null
+       and regexp_replace(coalesce(phone_number, ''), '\D', '', 'g') = numero
+     for update;
+    recuperada := public.fn_adotar_sessao_arquivada(p_org, alvo.id, anterior.phone_number);
+    if recuperada is null then
+      raise exception 'channel_history_conflict' using errcode = '23514';
+    end if;
+    update public.channel_sessions
+       set metadata = metadata || jsonb_build_object(
+             'identidade_config_pendente', true,
+             'transporte_geracao_em', origem.created_at)
+           || case when origem.metadata ? 'historico_pareamento_em'
+                   then jsonb_build_object('historico_pareamento_em', origem.metadata -> 'historico_pareamento_em')
+                   else '{}'::jsonb end,
+           updated_at = now()
+     where organization_id = p_org and id = recuperada;
+    update public.channel_sessions set metadata = metadata - 'historico_pareamento_em'
+     where organization_id = p_org and id = origem.id;
+    return recuperada;
+  end if;
+  update public.channel_sessions set phone_number = numero, updated_at = now()
+   where organization_id = p_org and id = alvo.id;
+  return alvo.id;
+end;
+$fn$;
+
+create or replace function public.fn_exigir_canal_ativo_no_vinculo()
+returns trigger language plpgsql security definer set search_path = public as $fn$
+declare
+  canal public.channel_sessions;
+begin
+  if tg_op = 'UPDATE' and new.channel_session_id is not distinct from old.channel_session_id
+     and new.organization_id is not distinct from old.organization_id then return new; end if;
+  if new.channel_session_id is null then return new; end if;
+  select * into canal from public.channel_sessions
+   where id = new.channel_session_id and organization_id = new.organization_id for share;
+  if not found then raise exception 'channel_identity_invalid' using errcode = '23503'; end if;
+  if canal.archived_at is not null then
+    raise exception 'channel_session_archived' using errcode = '55000';
+  end if;
+  -- Não compilar NEW.conversation_id para o tipo record de conversations.
+  if tg_table_name = 'messages' then
+    if not exists(
+      select 1 from public.conversations c
+       where c.id = new.conversation_id and c.organization_id = new.organization_id
+         and c.channel_session_id = new.channel_session_id
+    ) then raise exception 'channel_identity_invalid' using errcode = '23503'; end if;
+  end if;
+  return new;
+end;
+$fn$;
+
+create or replace function public.fn_numero_com_historico_nao_muda()
+returns trigger language plpgsql security definer set search_path = public as $fn$
+begin
+  if old.provider = 'waha' and nullif(old.phone_number, '') is not null
+     and regexp_replace(coalesce(new.phone_number, ''), '\D', '', 'g')
+         is distinct from regexp_replace(old.phone_number, '\D', '', 'g')
+     and (exists(select 1 from public.conversations where organization_id = old.organization_id and channel_session_id = old.id)
+       or exists(select 1 from public.messages where organization_id = old.organization_id and channel_session_id = old.id)) then
+    raise exception 'channel_number_changed' using errcode = '23514';
+  end if;
+  return new;
+end;
+$fn$;
+
+create or replace function public.fn_importar_historico_wa(
+  p_org uuid,
+  p_session uuid,
+  p_mensagens jsonb
+) returns jsonb
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  m record;
+  v_contact uuid;
+  v_conv uuid;
+  v_inseridas int := 0;
+  v_duplicadas int := 0;
+  v_ignoradas int := 0;
+  v_bare text;
+  v_tipo text;
+  v_metadata jsonb;
+  v_session uuid;
+begin
+  v_session := public.fn_confirmar_identidade_canal(p_org, p_session, null);
+  if exists(select 1 from public.channel_sessions where organization_id=p_org and id=v_session
+            and provider='waha' and phone_number is null) then
+    raise exception 'channel_identity_pending' using errcode='55000';
+  end if;
+  if jsonb_typeof(p_mensagens) is distinct from 'array' then
+    raise exception 'historico_lote_invalido' using errcode = '22023';
+  end if;
+
+  perform set_config('deskcomm.importacao_historico', 'on', true);
+  -- O unique de external_id é INITIALLY DEFERRED: sem isto o 23505 só estouraria
+  -- no COMMIT e derrubaria o lote inteiro em vez de contar uma duplicada.
+  set constraints public.messages_org_external_id_unique immediate;
+
+  for m in
+    select * from jsonb_to_recordset(p_mensagens) as x(
+      chat_id text, kind text, phone text, lid text, notify text,
+      external_id text, direction text, type text, body text, media_mime text,
+      sent_at timestamptz, ack int, raw_type text, preview text
+    )
+  loop
+    if m.external_id is null or m.sent_at is null
+       or m.direction not in ('inbound', 'outbound')
+       or m.kind not in ('phone', 'lid') then
+      v_ignoradas := v_ignoradas + 1;
+      continue;
+    end if;
+
+    v_contact := public.fn_upsert_wa_contact(p_org, m.kind, m.phone, m.lid, m.chat_id, m.notify);
+    if v_contact is null then
+      v_ignoradas := v_ignoradas + 1;
+      continue;
+    end if;
+
+    -- `messages_org_external_id_unique` é DEFERRABLE, e `on conflict` não aceita
+    -- constraint adiável como árbitro: a dedup é a consulta + a captura do 23505
+    -- (corrida com o webhook gravando a mesma mensagem no mesmo instante).
+    -- 0901: a MESMA mensagem chega com chats diferentes no id composto
+    -- (`false_<lid>@lid_<id>` pelo webhook GOWS, `false_<fone>@c.us_<id>` pela
+    -- listagem de chats), e o unique de external_id não as reconhece. A cauda
+    -- após o último `_` é o id do WhatsApp (chatId não contém `_`); a busca fica
+    -- na conversa e no instante da mensagem para usar
+    -- `idx_messages_conversation_sent` em vez de varrer a organização.
+    v_bare := regexp_replace(m.external_id, '^.*_', '');
+    if exists (
+      select 1 from public.messages where organization_id = p_org and external_id = m.external_id
+    ) or exists (
+      select 1 from public.messages
+       where organization_id = p_org and contact_id = v_contact and channel_session_id = v_session
+         and sent_at between m.sent_at - interval '1 minute' and m.sent_at + interval '1 minute'
+         and regexp_replace(external_id, '^.*_', '') = v_bare
+    ) then
+      v_duplicadas := v_duplicadas + 1;
+      continue;
+    end if;
+
+    select id into v_conv from public.conversations
+     where organization_id = p_org and contact_id = v_contact
+       and channel_session_id = v_session and is_group = false;
+    if v_conv is null then
+      insert into public.conversations
+        (organization_id, contact_id, channel_session_id, channel, status, is_group,
+         unread_count_for_assignee, metadata)
+      values (p_org, v_contact, v_session, 'whatsapp', 'closed', false, 0,
+              jsonb_build_object('importada_do_historico', true))
+      on conflict (organization_id, contact_id, channel_session_id) where is_group = false
+      do update set updated_at = public.conversations.updated_at
+      returning id into v_conv;
+    end if;
+
+    -- 9909: imagem e áudio nascem `pendente`, com as DUAS marcas do histórico, e
+    -- guardam o chat em que o canal conhece a mensagem (a saída grava só o id
+    -- "bare", que sozinho não diz em que chat pedir o arquivo). O download é do
+    -- cron, nunca desta transação.
+    -- 9911: `historico_importado` vai em TODO tipo importado (texto, vídeo, figurinha...), não só
+    -- em imagem e áudio: o GUC desliga os gatilhos SQL, mas NÃO chega no evento do Realtime, e o
+    -- aviso do navegador (`lib/notifications/policy.ts`) só cala pela marca na linha. Sem ela, um
+    -- texto antigo importado com o app aberto virava notificação de "Nova mensagem".
+    v_tipo := coalesce(m.type, 'text');
+    v_metadata := jsonb_build_object('raw_type', m.raw_type, 'importada_do_historico', true,
+                                     'historico_importado', 'true',
+                                     'fromMe', m.direction = 'outbound');
+    if v_tipo in ('image', 'audio') then
+      v_metadata := v_metadata || jsonb_build_object(
+        'media_status', 'pendente',
+        'waha_chat_id', m.chat_id);
+    end if;
+
+    begin
+      insert into public.messages
+        (organization_id, conversation_id, channel_session_id, contact_id, external_id,
+         type, direction, status, ack, body, media_mime, sent_via, sent_at, delivered_at,
+         metadata)
+      values
+        (p_org, v_conv, v_session, v_contact, m.external_id,
+         v_tipo, m.direction,
+         case when m.direction = 'inbound' then 'delivered' else 'sent' end,
+         m.ack, m.body, m.media_mime, 'external_device', m.sent_at,
+         case when m.direction = 'inbound' then m.sent_at end,
+         v_metadata);
+    exception when unique_violation then
+      v_duplicadas := v_duplicadas + 1;
+      continue;
+    end;
+    v_inseridas := v_inseridas + 1;
+
+    update public.conversations set
+      last_message_preview = case
+        when last_message_at is null or m.sent_at >= last_message_at then m.preview
+        else last_message_preview end,
+      last_message_at = greatest(last_message_at, m.sent_at),
+      last_inbound_at = case when m.direction = 'inbound'
+        then greatest(last_inbound_at, m.sent_at) else last_inbound_at end,
+      last_outbound_at = case when m.direction = 'outbound'
+        then greatest(last_outbound_at, m.sent_at) else last_outbound_at end
+    where id = v_conv and organization_id = p_org;
+
+    update public.contacts set last_activity_at = greatest(last_activity_at, m.sent_at)
+     where id = v_contact and organization_id = p_org;
+  end loop;
+
+  return jsonb_build_object(
+    'inseridas', v_inseridas, 'duplicadas', v_duplicadas, 'ignoradas', v_ignoradas);
+end;
+$$;
+
+create or replace function public.fn_agendar_historico_do_pareamento(
+  p_org uuid, p_sessao uuid, p_status text, p_dias integer
+) returns boolean language plpgsql security definer set search_path = public as $fn$
+declare
+  v_id uuid;
+  v_sessao public.channel_sessions;
+  v_marca timestamptz;
+begin
+  if p_org is null or p_sessao is null or p_dias is null or p_dias <= 0
+     or p_status is null or p_status not in ('SCAN_QR_CODE', 'WORKING') then return false; end if;
+  perform pg_advisory_xact_lock(hashtextextended(p_org::text, 2282));
+  v_id := public.fn_confirmar_identidade_canal(p_org, p_sessao, null);
+  select * into strict v_sessao from public.channel_sessions
+    where organization_id = p_org and id = v_id for update;
+  if v_sessao.provider <> 'waha' then return false; end if;
+  if p_status = 'SCAN_QR_CODE' then
+    update public.channel_sessions
+       set metadata = metadata || jsonb_build_object('historico_pareamento_em', now()), updated_at = now()
+     where organization_id = p_org and id = v_id;
+    return false;
+  end if;
+  begin
+    -- Só a identidade canônica é autoridade; uma lápide pode conter dado antigo.
+    v_marca := (v_sessao.metadata ->> 'historico_pareamento_em')::timestamptz;
+  exception when invalid_datetime_format or datetime_field_overflow then
+    v_marca := null;
+  end;
+  if v_marca is null then return false; end if;
+  if v_marca < now() - interval '30 minutes'
+     or coalesce(v_sessao.metadata -> 'guardar_historico', 'false'::jsonb) <> 'true'::jsonb then
+    update public.channel_sessions set metadata = metadata - 'historico_pareamento_em'
+      where organization_id = p_org and id in (p_sessao, v_id);
+    return false;
+  end if;
+  if exists(select 1 from public.importacoes_de_historico
+            where organization_id = p_org and channel_session_id = v_id
+              and origem = 'pareamento' and status in ('aguardando', 'rodando')) then
+    update public.channel_sessions set metadata = metadata - 'historico_pareamento_em'
+      where organization_id = p_org and id in (p_sessao, v_id);
+    return false;
+  end if;
+  insert into public.importacoes_de_historico
+    (organization_id, channel_session_id, status, dias, desde, ate, escopo, origem,
+     pareamento_estado, cursor)
+  values
+    (p_org, v_id, 'aguardando', null, now() - make_interval(days => least(p_dias, 3650)), now(),
+     'todos', 'pareamento', jsonb_build_object('proxima_em', now() + interval '90 seconds',
+       'passagens', 0, 'quietas', 0, 'erros', 0, 'gravadas_no_inicio', 0), '{}'::jsonb);
+  -- O marcador só desaparece no MESMO commit que cria o trabalho durável.
+  update public.channel_sessions set metadata = metadata - 'historico_pareamento_em'
+    where organization_id = p_org and id in (p_sessao, v_id);
+  return true;
+end;
+$fn$;
+
+create or replace function public.fn_preparar_historico_do_pareamento(p_org uuid)
+returns integer language plpgsql security definer set search_path = public as $fn$
+declare
+  v_job public.importacoes_de_historico;
+  v_id uuid;
+  v_total integer := 0;
+begin
+  if p_org is null then return 0; end if;
+  perform pg_advisory_xact_lock(hashtextextended(p_org::text, 2282));
+  -- O processo pode morrer entre salvar o fim da passagem e reagendá-la.
+  -- A intenção fica no estado separado do cursor e a próxima batida a conclui.
+  for v_job in select * from public.importacoes_de_historico
+    where organization_id = p_org and origem = 'pareamento' and status in ('concluida', 'erro')
+      and pareamento_estado -> 'passagem_em_andamento' = 'true'::jsonb
+    order by created_at for update
+  loop
+    perform public.fn_finalizar_passagem_do_pareamento(p_org, v_job.id);
+  end loop;
+  for v_job in select * from public.importacoes_de_historico
+    where organization_id = p_org and origem = 'pareamento' and status = 'aguardando'
+      and coalesce((pareamento_estado ->> 'proxima_em')::timestamptz, created_at) <= now()
+    order by created_at for update
+  loop
+    begin
+      v_id := public.fn_confirmar_identidade_canal(p_org, v_job.channel_session_id, null);
+    exception when others then
+      if sqlerrm like '%channel_session_archived%' or sqlerrm like '%channel_identity_invalid%' then
+        update public.importacoes_de_historico set status = 'cancelada', erro = 'canal_arquivado', updated_at = now()
+          where organization_id = p_org and id = v_job.id;
+        continue;
+      end if;
+      raise;
+    end;
+    if not exists(select 1 from public.channel_sessions where organization_id = p_org and id = v_id
+         and archived_at is null and metadata -> 'guardar_historico' = 'true'::jsonb) then
+      update public.importacoes_de_historico set status = 'cancelada', erro = 'acervo_desligado', updated_at = now()
+        where organization_id = p_org and id = v_job.id;
+      continue;
+    end if;
+    if exists(select 1 from public.importacoes_de_historico
+              where organization_id = p_org and channel_session_id = v_id
+                and status = 'rodando' and id <> v_job.id) then continue; end if;
+    update public.importacoes_de_historico
+       set channel_session_id = v_id, status = 'rodando', updated_at = now(),
+           pareamento_estado = pareamento_estado || '{"passagem_em_andamento":true}'::jsonb
+     where organization_id = p_org and id = v_job.id;
+    v_total := v_total + 1;
+  end loop;
+  return v_total;
+end;
+$fn$;
+
+create or replace function public.fn_finalizar_passagem_do_pareamento(p_org uuid, p_importacao uuid)
+returns text language plpgsql security definer set search_path = public as $fn$
+declare
+  v_job public.importacoes_de_historico;
+  v_passagens integer;
+  v_quietas integer;
+  v_erros integer;
+  v_status text;
+begin
+  if p_org is null then raise exception 'historico_pareamento_nao_encontrado'; end if;
+  perform pg_advisory_xact_lock(hashtextextended(p_org::text, 2282));
+  select * into v_job from public.importacoes_de_historico
+   where organization_id = p_org and id = p_importacao and origem = 'pareamento' for update;
+  if not found then raise exception 'historico_pareamento_nao_encontrado'; end if;
+  if v_job.status not in ('concluida', 'erro') then return v_job.status; end if;
+  if v_job.pareamento_estado -> 'passagem_em_andamento' is distinct from 'true'::jsonb then
+    return v_job.status;
+  end if;
+  v_passagens := coalesce((v_job.pareamento_estado ->> 'passagens')::integer, 0) + 1;
+  v_erros := coalesce((v_job.pareamento_estado ->> 'erros')::integer, 0)
+    + case when v_job.status = 'erro' then 1 else 0 end;
+  v_quietas := case when v_job.status = 'concluida'
+      and v_job.mensagens_gravadas = coalesce((v_job.pareamento_estado ->> 'gravadas_no_inicio')::integer, 0)
+    then coalesce((v_job.pareamento_estado ->> 'quietas')::integer, 0) + 1 else 0 end;
+  v_status := case when v_quietas >= 2 then 'concluida'
+    when v_passagens >= 12 and v_job.status = 'erro' then 'erro'
+    when v_passagens >= 12 then 'concluida' else 'aguardando' end;
+  if v_status = 'aguardando' and exists (
+    select 1 from public.importacoes_de_historico where organization_id = p_org
+      and channel_session_id = v_job.channel_session_id and origem = 'pareamento'
+      and status in ('aguardando', 'rodando') and id <> v_job.id
+  ) then v_status := 'cancelada'; end if;
+  update public.importacoes_de_historico
+     set status = v_status,
+         cursor = case when v_status = 'aguardando' and v_job.status = 'concluida' then '{}'::jsonb
+           else cursor - 'trava_ate' end,
+         pareamento_estado = jsonb_build_object('proxima_em', now() + interval '5 minutes',
+           'passagens', v_passagens, 'quietas', v_quietas, 'erros', v_erros,
+           'gravadas_no_inicio', case when v_job.status = 'erro'
+             then coalesce((v_job.pareamento_estado ->> 'gravadas_no_inicio')::integer, 0)
+             else mensagens_gravadas end,
+           'passagem_em_andamento', false),
+         updated_at = now()
+   where organization_id = p_org and id = p_importacao;
+  return v_status;
+end;
+$fn$;
+
+revoke all on function public.fn_adotar_sessao_arquivada(uuid, uuid, text) from public, anon, authenticated;
+grant execute on function public.fn_adotar_sessao_arquivada(uuid, uuid, text) to service_role;
+revoke all on function public.fn_confirmar_identidade_canal(uuid, uuid, text) from public, anon, authenticated;
+grant execute on function public.fn_confirmar_identidade_canal(uuid, uuid, text) to service_role;
+revoke all on function public.fn_exigir_canal_ativo_no_vinculo() from public, anon, authenticated;
+grant execute on function public.fn_exigir_canal_ativo_no_vinculo() to service_role;
+revoke all on function public.fn_numero_com_historico_nao_muda() from public, anon, authenticated;
+grant execute on function public.fn_numero_com_historico_nao_muda() to service_role;
+revoke all on function public.fn_importar_historico_wa(uuid, uuid, jsonb) from public, anon, authenticated;
+grant execute on function public.fn_importar_historico_wa(uuid, uuid, jsonb) to service_role;
+revoke all on function public.fn_agendar_historico_do_pareamento(uuid, uuid, text, integer) from public, anon, authenticated;
+grant execute on function public.fn_agendar_historico_do_pareamento(uuid, uuid, text, integer) to service_role;
+revoke all on function public.fn_preparar_historico_do_pareamento(uuid) from public, anon, authenticated;
+grant execute on function public.fn_preparar_historico_do_pareamento(uuid) to service_role;
+revoke all on function public.fn_finalizar_passagem_do_pareamento(uuid, uuid) from public, anon, authenticated;
+grant execute on function public.fn_finalizar_passagem_do_pareamento(uuid, uuid) to service_role;
+
 -- ---- anonimizar alcança as fichas fundidas: a cascata (migration 9243) ----
 -- Espelho de supabase/migrations/20261107120001_9243_anonimizar_alcanca_fichas_fundidas.sql.
 -- O bloco de dados está no fim do arquivo: precisa de todos os gatilhos de anonimização criados.
@@ -89636,8 +90165,7 @@ grant select on table public.storage_redaction_queue to authenticated;
 --
 -- ⚠️ DE PROPÓSITO, NENHUMA FUNÇÃO É CRIADA DEPOIS DESTE BLOCO. Apêndice que cria
 -- função entra ANTES dele — quem o empurrar para o meio desarma a cura para tudo
--- que vier depois. (O último bloco do arquivo é a chamada das travas do suporte,
--- migration 0274, que não cria função.)
+-- que vier depois. Abaixo dele ficam somente apêndices sem criação de função.
 -- Vigiado por `tests/unit/varredura-anon-e-o-ultimo-bloco.test.ts`.
 --
 -- A 0108 revogou anon numa LISTA de 8 funções, medida num banco instalado do
@@ -89707,7 +90235,6 @@ grant execute on function public.fn_decrypt_oauth(bytea) to service_role;
 grant execute on function public.fn_encrypt_oauth(text) to service_role;
 grant execute on function public.fn_lgpd_cascade_redact_contact(uuid, uuid, uuid) to service_role;
 grant execute on function public.fn_update_budget_consumption() to service_role;
-
 
 -- ---- Criador provisório sai na entrega (migration 0237) ----
 -- As duas funções acima já saíram com a regra; aqui fica só a COLUNA, que é
@@ -95530,7 +96057,7 @@ alter table public.importacoes_de_historico
 alter table public.importacoes_de_historico
   drop constraint if exists importacoes_de_historico_origem_check;
 alter table public.importacoes_de_historico
-  add constraint importacoes_de_historico_origem_check check (origem in ('manual', 'queda'));
+  add constraint importacoes_de_historico_origem_check check (origem in ('manual', 'queda', 'pareamento'));
 
 -- Uma importação por queda: duas passadas do cron ao mesmo tempo não criam duas.
 create unique index if not exists importacoes_de_historico_evento_de_saida_idx
@@ -97123,5 +97650,73 @@ alter policy push_subscriptions_own on public.push_subscriptions
 
 alter policy user_orgs_select on public.user_organizations
   using (((user_id = (select auth.uid())) OR public.fn_role_at_least(organization_id, 'manager'::text) OR (select public.fn_is_platform_admin())));
+
+notify pgrst, 'reload schema';
+
+-- ---- Reconectar o mesmo número (migration 9913; trabalho preservado) ----
+-- manifest: Canais WhatsApp → reconectar o MESMO número depois de excluir o canal reaproveita a sessão arquivada (mesma linha, mesmo histórico) em vez de abrir uma sessão nova e duplicar as conversas
+-- Defeito (uma instalação em produção, 2026-12-03): excluir um canal WAHA o arquiva (`archived_at`), porque conversations e
+-- messages o referenciam com ON DELETE RESTRICT. Reconectar insere uma `channel_sessions` NOVA, e como a
+-- conversa é única por (organização, contato, channel_session_id), cada contato ganhou uma conversa
+-- gêmea na sessão nova. O número só é conhecido no pareamento (QR), depois da reserva, então o
+-- reaproveitamento acontece quando a rota de saúde observa o número — e passa por esta função.
+--
+-- O que ela faz: a sessão NOVA (vazia, sem número) cede a identidade de transporte (nome da sessão no
+-- WAHA, token e segredo do webhook, status) à sessão ARQUIVADA do mesmo número, que volta a ser a linha
+-- viva e leva o histórico, o roteador, o agente e as configurações que já tinha. A nova vira lápide
+-- (arquivada, com nome e token descartáveis, `metadata.adotada_por`) para o id que a tela ainda segura
+-- continuar resolvendo — nada é apagado.
+--
+-- Recusa (devolve NULL, sem efeito): nova com número, nova arquivada, nova com conversa/mensagem/
+-- importação, arquivada de outro provider ou de outro número, ou número já ocupado por canal ativo.
+-- Função só do servidor; o filtro de organização está nos parâmetros e em todo WHERE.
+
+
+
+notify pgrst, 'reload schema';
+
+-- ---- Identidade permanente do número e histórico (migration 9914) ----
+-- manifest: Identidade permanente do número resolve aliases no tenant antes da ingestão e da importação, impede rebatizar histórico, barra escrita em canal arquivado e não cria conversa ao deduplicar mensagem
+-- Forward-fix da 9913: a restauração é uma operação de backend idempotente,
+-- inclusive quando a importação ainda segura o id temporário do pareamento.
+
+
+-- A validação final não depende de cache de webhook. FOR SHARE faz um
+-- arquivamento concorrente esperar a escrita terminar, sem bloquear ACK/status
+-- de mensagens históricas que não alteram o vínculo.
+
+drop trigger if exists trg_canal_ativo_no_vinculo on public.conversations;
+create trigger trg_canal_ativo_no_vinculo before insert or update of organization_id, channel_session_id
+ on public.conversations for each row execute function public.fn_exigir_canal_ativo_no_vinculo();
+drop trigger if exists trg_canal_ativo_no_vinculo on public.messages;
+create trigger trg_canal_ativo_no_vinculo before insert or update of organization_id, channel_session_id
+ on public.messages for each row execute function public.fn_exigir_canal_ativo_no_vinculo();
+
+
+drop trigger if exists trg_numero_com_historico_nao_muda on public.channel_sessions;
+create trigger trg_numero_com_historico_nao_muda before update of phone_number on public.channel_sessions
+ for each row execute function public.fn_numero_com_historico_nao_muda();
+
+
+notify pgrst, 'reload schema';
+
+-- ---- Histórico do pareamento durável (migration 9915) ----
+-- manifest: O pareamento enfileira o histórico no banco e o cron existente retoma as passagens após reinício, sem timers nem IDs de sessão retidos no processo
+
+alter table public.importacoes_de_historico
+  add column if not exists pareamento_estado jsonb not null default '{}'::jsonb;
+-- O vocabulário de origem final está no bloco único da constraint, acima.
+
+
+-- O tipo novo não existia sob o CHECK anterior: não há duplicatas legadas a corrigir.
+create unique index if not exists importacoes_de_historico_pareamento_ativo_idx
+  on public.importacoes_de_historico(organization_id, channel_session_id)
+  where origem = 'pareamento' and status in ('aguardando', 'rodando');
+
+
+
+
+
+
 
 notify pgrst, 'reload schema';

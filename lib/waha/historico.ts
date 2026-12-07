@@ -13,16 +13,17 @@
  * bare — para a mensagem que os dois caminhos virem casar no unique e não
  * duplicar.
  *
- * Quando roda: na virada `SCAN_QR_CODE → WORKING` (pareamento novo), nunca num
- * restart. O celular manda o histórico aos poucos, então a importação roda em
- * RODADAS espaçadas até duas seguidas não acharem nada novo. Ligada por
+ * Quando roda: na virada `SCAN_QR_CODE → WORKING` (pareamento novo), registrada
+ * no banco. O cron existente drena `importacoes_de_historico` em passagens
+ * duráveis até duas seguidas não acharem nada novo. Ligada por
  * `WAHA_HISTORY_IMPORT_DAYS` (0 = desligada, o comportamento do upstream).
  */
 import type { SupabaseClient } from "@supabase/supabase-js";
 
 import { canonicalPhoneBR } from "@/lib/channels/phone-variants";
 import { logger } from "@/lib/logger";
-import { getWahaClient, type WahaClient } from "@/lib/waha/client";
+import type { WahaClient } from "@/lib/waha/client";
+import { registrarHistoricoDoPareamento } from "@/lib/channels/historico/pareamento";
 import { wahaPayloadSchema, type WahaPayload } from "@/lib/waha/envelope";
 import {
   bodyOf,
@@ -365,7 +366,7 @@ export async function importarEmRodadas(
       rodada: rodadas,
       ...r,
     });
-    quietas = r.inseridas === 0 ? quietas + 1 : 0;
+    quietas = r.falhas === 0 && r.inseridas === 0 ? quietas + 1 : 0;
     if (quietas >= ritmo.rodadasQuietasParaParar) break;
   }
   return { rodadas, inseridas };
@@ -377,79 +378,24 @@ export function diasDeHistoricoDoAmbiente(valor = process.env.WAHA_HISTORY_IMPOR
   return Number.isInteger(n) && n > 0 ? Math.min(n, MAX_DIAS) : 0;
 }
 
-const EM_ANDAMENTO = new Set<string>();
-
-/**
- * Dispara a importação em segundo plano para uma sessão recém-pareada. Devolve
- * `false` (e não faz nada) se a feature está desligada, falta WAHA/sessão, ou
- * já há uma importação desta sessão rodando neste processo.
- */
-export function agendarImportacaoDeHistorico(
+/** Compatibilidade: agenda na fila do banco; nunca inicia uma rodada neste processo. */
+export async function agendarImportacaoDeHistorico(
   admin: SupabaseClient,
-  sessao: {
-    id: string;
-    organization_id: string;
-    waha_session_name?: string | null;
-  },
-): boolean {
-  const dias = diasDeHistoricoDoAmbiente();
-  const client = getWahaClient();
-  if (dias === 0 || !client || !sessao.waha_session_name || EM_ANDAMENTO.has(sessao.id))
-    return false;
-  EM_ANDAMENTO.add(sessao.id);
-  const alvo: SessaoParaImportar = {
-    id: sessao.id,
-    organization_id: sessao.organization_id,
-    waha_session_name: sessao.waha_session_name,
-  };
-  void importarEmRodadas({ admin, client }, alvo, dias)
-    .then((r) =>
-      logger.info("waha.historico: importacao concluida", {
-        organization_id: alvo.organization_id,
-        channel_session_id: alvo.id,
-        ...r,
-      }),
-    )
-    .catch((err: unknown) =>
-      logger.error("waha.historico: importacao abortada", {
-        organization_id: alvo.organization_id,
-        channel_session_id: alvo.id,
-        detail: err instanceof Error ? err.message.slice(0, 200) : "erro",
-      }),
-    )
-    .finally(() => EM_ANDAMENTO.delete(alvo.id));
-  return true;
+  sessao: { id: string; organization_id: string; waha_session_name?: string | null },
+): Promise<boolean> {
+  return registrarHistoricoDoPareamento(admin, sessao, "WORKING", diasDeHistoricoDoAmbiente());
 }
 
-/** Quanto tempo depois do QR na tela um `WORKING` ainda conta como pareamento. */
-const JANELA_DO_PAREAMENTO_MS = 30 * 60_000;
-const QR_VISTO_EM = new Map<string, number>();
-
 /**
- * Lê cada `session.status` do webhook e dispara a importação no PAREAMENTO:
- * `SCAN_QR_CODE` seguido de `WORKING`. Restart do WAHA vai direto a `WORKING`
- * e não dispara.
- *
- * Por que memória e não o status anterior gravado no banco: a tela de QR
- * (`/api/v1/onboarding/whatsapp/session`) e o cron `channel-health` também
- * gravam `channel_sessions.status`, e qualquer um deles pode escrever `WORKING`
- * antes de o webhook chegar — a virada sumiria. A sequência de webhooks de UMA
- * sessão não sofre essa corrida.
+ * O QR e a transição para WORKING ficam no banco. O evento pode chegar a outra
+ * réplica, ou depois de um restart; a importação continua pelo cron existente.
+ * `_agora` é mantido por compatibilidade: a autoridade temporal agora é o banco.
  */
-export function registrarStatusParaHistorico(
+export async function registrarStatusParaHistorico(
   admin: SupabaseClient,
   sessao: { id: string; organization_id: string; waha_session_name?: string | null },
   status: string,
-  agora: number = Date.now(),
-): boolean {
-  if (status === "SCAN_QR_CODE") {
-    QR_VISTO_EM.set(sessao.id, agora);
-    return false;
-  }
-  if (status !== "WORKING") return false;
-  const visto = QR_VISTO_EM.get(sessao.id);
-  if (visto === undefined) return false;
-  QR_VISTO_EM.delete(sessao.id);
-  if (agora - visto > JANELA_DO_PAREAMENTO_MS) return false;
-  return agendarImportacaoDeHistorico(admin, sessao);
+  _agora?: number,
+): Promise<boolean> {
+  return registrarHistoricoDoPareamento(admin, sessao, status, diasDeHistoricoDoAmbiente());
 }

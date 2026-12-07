@@ -1,5 +1,7 @@
 # Mapas de arquitetura
 
+- `reconexao-do-numero.architecture.json`: configuração antes do QR → identidade transacional no tenant → histórico preservado; webhook/replay e fila durável convergem sem depender da tela.
+
 - `transcricao-sob-demanda.architecture.json`: clique no áudio → pedido autorizado e único → worker existente → texto ou falha com nova tentativa; o atendimento automático mantém a transcrição sem clique.
 
 - `continuidade-primeiro-pagamento.architecture.json`: cadastro com intenção assinada → Auth → primeiro pagamento → checkout nativo → confirmação financeira → onboarding; ajuda e LGPD preservadas.

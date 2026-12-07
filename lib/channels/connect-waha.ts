@@ -52,6 +52,8 @@ export interface ConnectChannelInput {
   displayName?: string;
   onboarding?: boolean;
   restart?: boolean;
+  /** Escolha feita antes do QR; ausente preserva a política já gravada. */
+  guardarHistorico?: boolean;
   /** Barreira opcional da instalação; sem ela, mantém o contrato legado. */
   proxyAntesDoInicio?: (nome: string) => Promise<void>;
 }
@@ -74,6 +76,9 @@ export async function connectWahaChannel(
         display_name: input.displayName ?? null,
         onboarding: input.onboarding ?? false,
         restart: input.restart ?? false,
+        ...(input.guardarHistorico !== undefined
+          ? { guardar_historico: input.guardarHistorico }
+          : {}),
       }),
     )
     .digest("hex");
@@ -148,6 +153,19 @@ export async function connectWahaChannel(
     }
   }
   try {
+    if (input.guardarHistorico !== undefined) {
+      const metadata = { ...(channel.metadata ?? {}), guardar_historico: input.guardarHistorico };
+      const { data: salva, error: erroDaPolitica } = await serviceDb
+        .from("channel_sessions")
+        .update({ metadata })
+        .eq("organization_id", input.organizationId)
+        .eq("id", channel.id)
+        .select("id")
+        .maybeSingle();
+      if (erroDaPolitica || !salva)
+        throw new ChannelConnectionError("connection_checkpoint_failed", 503);
+      channel.metadata = metadata;
+    }
     if (input.restart) await waha.stopSession(channel.waha_session_name);
     // A opção por conexão decide o corpo da criação (desligada por padrão —
     // decisão do mantenedor na #999). Com ela DESLIGADA a chamada continua

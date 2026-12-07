@@ -118,6 +118,7 @@ function bancoDeMentira() {
   const admin = {
     rpc(fn: string, args: Record<string, unknown>) {
       rpcs.push({ fn, args });
+      if (fn === "fn_confirmar_identidade_canal") return Promise.resolve({ data: args.p_sessao, error: null });
       if (fn === "fn_titular_apagado_a_pedido") {
         if (falhaNaMarca) return Promise.resolve({ data: null, error: { message: falhaNaMarca } });
         return Promise.resolve({ data: apagados.has(args.p_telefone as string) || apagados.has(args.p_lid as string), error: null });
@@ -564,6 +565,7 @@ describe("rodarUmaRodada", () => {
     expect(auditEspiao).not.toHaveBeenCalled();
     const fns = new Set(db.rpcs.map((x) => x.fn));
     expect([...fns].sort()).toEqual([
+      "fn_confirmar_identidade_canal",
       "fn_titular_apagado_a_pedido",
       "fn_upsert_wa_contact",
       "fn_upsert_wa_conversation_importada",

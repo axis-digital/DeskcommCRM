@@ -37,6 +37,12 @@ import { resolverSaudeDaConexaoRemovida } from "@/lib/channels/health";
 import { sincronizarAvisoDePausa } from "@/lib/channels/central-de-pausa";
 import { desfazerWebhookDoNumero } from "@/lib/channels/meta/webhook-override";
 import { numeroObservadoDaSessao } from "@/lib/channels/numero-observado";
+import { idDaAdotante } from "@/lib/channels/adotar-sessao-arquivada";
+import {
+  confirmarIdentidadeDaSessao,
+  ErroDeIdentidadeDoCanal,
+  mensagemDaIdentidade,
+} from "@/lib/waha/identidade-da-sessao";
 import { apagarAssinaturaSocial } from "@/lib/channels/social/store";
 import { isChannelStatus } from "@/lib/schemas/channels";
 import { createAdminClient } from "@/lib/supabase/admin";
@@ -202,36 +208,56 @@ async function responderGet(
   req: NextRequest,
   soLeitura = false,
 ): Promise<Response> {
-  const { data: session } = await db
-    .from("channel_sessions")
-    .select("id, provider, waha_session_name, display_name, phone_number, status")
-    .eq("organization_id", organizationId)
-    .eq("id", id)
-    .maybeSingle();
+  const solicitado = id;
+  const lerSessao = (alvo: string) =>
+    db
+      .from("channel_sessions")
+      .select("id, provider, waha_session_name, display_name, phone_number, status, metadata")
+      .eq("organization_id", organizationId)
+      .eq("id", alvo)
+      .maybeSingle();
+  let { data: session } = await lerSessao(id);
+  // Lápide da adoção (`fn_adotar_sessao_arquivada`): a tela que reconectou ainda segura o id da sessão
+  // NOVA, que cedeu o transporte à arquivada do mesmo número. Quem responde é a sessão que assumiu.
+  const adotante = idDaAdotante(session?.metadata);
+  if (adotante) session = (await lerSessao(adotante)).data ?? session;
   if (!session) return fail("not_found", "Canal não encontrado.", 404, { requestId });
+  // O resto da rota trabalha com o id real da sessão, não com o da lápide.
+  id = session.id as string;
+  // Metadata resolve aliases internamente; somente campos públicos saem no DTO.
+  const publica = {
+    id: session.id,
+    provider: session.provider,
+    waha_session_name: session.waha_session_name,
+    display_name: session.display_name,
+    phone_number: session.phone_number,
+    status: session.status,
+  };
 
   const impact =
     req.nextUrl.searchParams.get("impact") === "1"
       ? await loadDeletionImpact(organizationId, id)
       : null;
-  const comImpacto = <T extends object>(corpo: T): T & { deletion_impact?: ChannelDeletionImpact } =>
+  const comImpacto = <T extends object>(
+    corpo: T,
+  ): T & { deletion_impact?: ChannelDeletionImpact } =>
     impact ? { ...corpo, deletion_impact: impact } : corpo;
 
   // Ramo do token (`soLeitura`): só lê a linha e responde. Não consulta o WAHA nem
   // grava `channel_sessions` (carimbo de saúde, status, telefone): a convergência é
   // da sessão. Pelo token, o estado vem do banco com `waha_configured: false`, o
   // mesmo sinal de "não confirmado agora" do ramo abaixo.
-  if (soLeitura) return ok(comImpacto({ ...session, waha_configured: false }), { requestId });
-  if (user?.support?.access_mode === "support_readonly") return ok(comImpacto({ ...session, waha_configured: false }), { requestId });
+  if (soLeitura) return ok(comImpacto({ ...publica, waha_configured: false }), { requestId });
+  if (user?.support?.access_mode === "support_readonly")
+    return ok(comImpacto({ ...publica, waha_configured: false }), { requestId });
   const waha = getWahaClient();
   // Canal oficial não tem sessão no transporte para consultar — `waha_session_name`
   // é NULL nele por CHECK, e perguntar assim mesmo pediria `/api/sessions/null`.
-  const nomeSessao =
-    session.provider === CHANNEL_PROVIDER_WAHA ? session.waha_session_name : null;
+  const nomeSessao = session.provider === CHANNEL_PROVIDER_WAHA ? session.waha_session_name : null;
   if (!waha || !nomeSessao) {
     // Nada a checar ao vivo (transporte fora do ar, ou canal que não vive nele):
     // devolve o que está no DB, sinalizando que o estado não foi confirmado agora.
-    return ok(comImpacto({ ...session, waha_configured: false }), { requestId });
+    return ok(comImpacto({ ...publica, waha_configured: false }), { requestId });
   }
 
   let liveStatus = session.status as string;
@@ -249,7 +275,44 @@ async function responderGet(
       gravado: phoneNumber,
     });
   } catch {
-    return fail("connection_status_failed", "Não foi possível conferir a conexão. Tente novamente.", 502, { requestId });
+    return fail(
+      "connection_status_failed",
+      "Não foi possível conferir a conexão. Tente novamente.",
+      502,
+      { requestId },
+    );
+  }
+
+  // A mesma transação usada pelo webhook: a tela observa a recuperação, não é
+  // responsável por iniciá-la. Erro nunca consolida silenciosamente um canal novo.
+  let adotada = id !== solicitado;
+  const numeroMudou =
+    phoneNumber?.replace(/\D/g, "") !== (session.phone_number as string | null)?.replace(/\D/g, "");
+  const pendente =
+    (session.metadata as Record<string, unknown> | null)?.identidade_config_pendente === true;
+  if (session.provider === CHANNEL_PROVIDER_WAHA && (numeroMudou || pendente)) {
+    try {
+      const resultado = await confirmarIdentidadeDaSessao(createAdminClient(), {
+        organizationId,
+        sessionId: id,
+        numero: phoneNumber,
+        transporte: waha,
+        requestId,
+      });
+      id = resultado.sessao.id;
+      adotada = adotada || resultado.restaurou;
+      session = resultado.sessao;
+      phoneNumber = resultado.sessao.phone_number;
+    } catch (err) {
+      const code =
+        err instanceof ErroDeIdentidadeDoCanal ? err.code : "connection_identity_pending";
+      return fail(
+        code,
+        mensagemDaIdentidade(code),
+        err instanceof ErroDeIdentidadeDoCanal ? err.status : 503,
+        { requestId },
+      );
+    }
   }
 
   // Sincroniza o DB: sempre carimba o health check; atualiza status/telefone só se válido.
@@ -262,11 +325,7 @@ async function responderGet(
   if (phoneNumber && phoneNumber !== session.phone_number) patch.phone_number = phoneNumber;
 
   const gravar = (corpo: Record<string, unknown>) =>
-    db
-      .from("channel_sessions")
-      .update(corpo)
-      .eq("organization_id", organizationId)
-      .eq("id", id);
+    db.from("channel_sessions").update(corpo).eq("organization_id", organizationId).eq("id", id);
 
   let phoneConflict = false;
   const { error: syncErr } = await gravar(patch);
@@ -297,6 +356,8 @@ async function responderGet(
       waha_configured: true,
       /** Verdadeiro = o número lido no canal já pertence a outro canal ativo desta org. */
       phone_number_conflict: phoneConflict,
+      /** Verdadeiro = este número já tinha um canal arquivado e ele voltou, com o histórico. */
+      reaproveitou_canal_arquivado: adotada,
     }),
     { requestId },
   );
@@ -371,7 +432,8 @@ export async function DELETE(
   if (!authz.ok) return authz.response;
   const t = (texto: string) => traduzir(texto, authz.user.idioma);
   const { user, org: activeOrg } = authz;
-  if (await mfaEmDivida()) return fail("mfa_required", "Confirme a verificação em duas etapas.", 403, { requestId });
+  if (await mfaEmDivida())
+    return fail("mfa_required", "Confirme a verificação em duas etapas.", 403, { requestId });
 
   const supabase = await createClient();
   const { data: session } = await supabase
@@ -408,7 +470,8 @@ export async function DELETE(
    * estava fora do ar e a exclusão seguiu em best-effort.
    */
   let socialWebhook: "apagada" | "sem_integracao" | "falhou" | "nao_social" = "nao_social";
-  let parceiro: "desfeito" | "nada_a_desfazer" | "sem_credencial" | "falhou" | "nao_parceiro" = "nao_parceiro";
+  let parceiro: "desfeito" | "nada_a_desfazer" | "sem_credencial" | "falhou" | "nao_parceiro" =
+    "nao_parceiro";
   let robo: "desfeito" | "sem_credencial" | "falhou" | "nao_robo" = "nao_robo";
 
   if (session.provider === CHANNEL_PROVIDER_WAHA) {
@@ -416,7 +479,9 @@ export async function DELETE(
     if (!waha) {
       return fail(
         "waha_not_configured",
-        t("O WhatsApp (WAHA) não está configurado neste ambiente (faltam WAHA_API_BASE_URL e/ou WAHA_API_KEY) — sem ele o número não pode ser desconectado do aparelho."),
+        t(
+          "O WhatsApp (WAHA) não está configurado neste ambiente (faltam WAHA_API_BASE_URL e/ou WAHA_API_KEY) — sem ele o número não pode ser desconectado do aparelho.",
+        ),
         503,
         { requestId },
       );
@@ -426,9 +491,22 @@ export async function DELETE(
       await waha.logoutSession(session.waha_session_name as string);
       await waha.deleteSession(session.waha_session_name as string);
     } catch (err) {
-      if (err instanceof ChannelConnectionError) return fail(err.code, "Uma conexão está em andamento. Aguarde e tente novamente.", err.status, { requestId });
-      await supabase.from("channel_sessions").update({ status: "FAILED", status_reason: "connection_repair_required", last_status_change_at: now })
-        .eq("organization_id", activeOrg.orgId).eq("id", id);
+      if (err instanceof ChannelConnectionError)
+        return fail(
+          err.code,
+          "Uma conexão está em andamento. Aguarde e tente novamente.",
+          err.status,
+          { requestId },
+        );
+      await supabase
+        .from("channel_sessions")
+        .update({
+          status: "FAILED",
+          status_reason: "connection_repair_required",
+          last_status_change_at: now,
+        })
+        .eq("organization_id", activeOrg.orgId)
+        .eq("id", id);
       return fail("waha_error", wahaFriendlyError(err), 502, { requestId });
     }
   } else if (session.provider === CHANNEL_PROVIDER_SOCIAL) {
@@ -508,7 +586,9 @@ export async function DELETE(
       if (session.zernio_credencial_da_instalacao === true) {
         return fail(
           "upstream_unavailable",
-          t("O provedor não confirmou a remoção do número. A conexão continua aqui: tente excluir de novo em alguns minutos."),
+          t(
+            "O provedor não confirmou a remoção do número. A conexão continua aqui: tente excluir de novo em alguns minutos.",
+          ),
           502,
           { requestId },
         );
@@ -541,10 +621,7 @@ export async function DELETE(
     // organização desta instalação — e desfazê-la apagaria o webhook deles.
     if (session.meta_token_encrypted && session.meta_phone_number_id) {
       try {
-        const token = await decryptWebhookSecret(
-          createAdminClient(),
-          session.meta_token_encrypted,
-        );
+        const token = await decryptWebhookSecret(createAdminClient(), session.meta_token_encrypted);
         if (!token) {
           // Credencial ilegível (cifra de outro ambiente, por exemplo): sem token
           // não há como falar com a Meta pela linha. Fica registrado que o override
