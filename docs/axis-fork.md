@@ -31,6 +31,7 @@ git diff --name-only --diff-filter=A <sha7> origin/main -- supabase/migrations |
 | `scripts/axis-sync-upstream.sh` | Sync com o upstream (ver abaixo). |
 | `docs/brand/axis/` | Logo e símbolo oficiais (SVG + PNG prontos para subir em `/admin/marca`). |
 | `scripts/versao-base-da-upstream.sh`, passo "Resolver APP_VERSION" do `publish-image.yml`, segunda busca de tags em `hostgator-setup-kit/_runtime.sh` (`collect_runtime_confirmation`) | Versão base no rodapé (ver seção abaixo). **No merge do upstream:** se ela reescrever o passo "Resolver APP_VERSION" ou a busca de tags do `_runtime.sh`, reaplicar o ramo do fork. |
+| `components/shell/VersionFooter.tsx` (+ caso no `VersionFooter.test.tsx`) | O rodapé mostra só "Versão X.Y.Z", sem "· Personalizada" (decisão do dono, 07/12/2026). A tela de Atualização continua dizendo "Personalizada", e a rota de atualização continua recusando trocar a imagem (409). **No merge do upstream:** se ela mexer no `titulo` do rodapé, manter sem o sufixo. |
 | `components/ai/AgentEditor.tsx` (cabeçalho, 2 linhas de classe) | `flex-wrap` + `min-w-0` para o título e «Descartar»/«Salvar» caberem a 320 px (o spec `guardrails-cabem-na-tela.spec.ts` da upstream v1.133.0 reprova sem isso). **No merge do upstream:** se ela mexer nesse cabeçalho, manter o `flex-wrap`; se ela mesma corrigir, descartar a nossa e remover esta linha. |
 
 ## Receber atualização do upstream
