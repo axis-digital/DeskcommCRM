@@ -222,8 +222,8 @@ jobs:
       # "1.2.3"; fora de tag, o SHA curto — que ainda responde "o que está
       # rodando aqui?", que é a pergunta que o campo existe para responder.
       # No fork (axis-digital), fora de tag, é a última release da upstream
-      # contida neste commit: com a tag espelhada por espelhar-tag-base.yml, o
-      # agente confirma a execução e o rodapé mostra "Versão X.Y.Z ·
+      # contida neste commit: o agente do fork lê as tags da upstream
+      # (hostgator-setup-kit/_runtime.sh), confirma a execução e o rodapé mostra "Versão X.Y.Z ·
       # Personalizada". Sem release alcançável ou sem rede, cai no SHA curto.
       - name: Resolver APP_VERSION
         id: ver

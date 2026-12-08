@@ -30,7 +30,8 @@ git diff --name-only --diff-filter=A <sha7> origin/main -- supabase/migrations |
 | `hostgator-setup-kit/_common.sh`, `install.sh` | `COMPOSE_EXTRA_FILES` (overrides locais acrescentados em todo `docker compose` do kit). |
 | `scripts/axis-sync-upstream.sh` | Sync com o upstream (ver abaixo). |
 | `docs/brand/axis/` | Logo e símbolo oficiais (SVG + PNG prontos para subir em `/admin/marca`). |
-| `scripts/versao-base-da-upstream.sh`, `.github/workflows/espelhar-tag-base.yml`, passo "Resolver APP_VERSION" do `publish-image.yml` (+ entradas em `tests/unit/gatilho-dos-jobs-de-entrega.test.ts` e `workflows-tem-permissions.test.ts`) | Versão base no rodapé (ver seção abaixo). **No merge do upstream:** se ela reescrever o passo "Resolver APP_VERSION", reaplicar o ramo do fork. |
+| `scripts/versao-base-da-upstream.sh`, passo "Resolver APP_VERSION" do `publish-image.yml`, segunda busca de tags em `hostgator-setup-kit/_runtime.sh` (`collect_runtime_confirmation`) | Versão base no rodapé (ver seção abaixo). **No merge do upstream:** se ela reescrever o passo "Resolver APP_VERSION" ou a busca de tags do `_runtime.sh`, reaplicar o ramo do fork. |
+| `components/shell/VersionFooter.tsx` (+ caso no `VersionFooter.test.tsx`) | O rodapé mostra só "Versão X.Y.Z", sem "· Personalizada" (decisão do dono, 07/12/2026). A tela de Atualização continua dizendo "Personalizada", e a rota de atualização continua recusando trocar a imagem (409). **No merge do upstream:** se ela mexer no `titulo` do rodapé, manter sem o sufixo. |
 | `components/ai/AgentEditor.tsx` (cabeçalho, 2 linhas de classe) | `flex-wrap` + `min-w-0` para o título e «Descartar»/«Salvar» caberem a 320 px (o spec `guardrails-cabem-na-tela.spec.ts` da upstream v1.133.0 reprova sem isso). **No merge do upstream:** se ela mexer nesse cabeçalho, manter o `flex-wrap`; se ela mesma corrigir, descartar a nossa e remover esta linha. |
 
 ## Receber atualização do upstream
@@ -114,9 +115,9 @@ Pontos de atenção no merge:
 ## Versão base no rodapé
 
 O agente da VPS (`hostgator-setup-kit/_runtime.sh`) só confirma a execução quando o
-`APP_VERSION` da imagem é semver **e** a tag `vX.Y.Z` existe no `origin` (este fork) **e** é
-ancestral da revisão da imagem. A imagem do fork carregava o SHA curto e o fork não tinha tags,
-então o rodapé ficava em "Versão ainda não confirmada".
+`APP_VERSION` da imagem é semver **e** a tag `vX.Y.Z` existe **e** é ancestral da revisão da
+imagem. A imagem do fork carregava o SHA curto e o fork não tinha tags, então o rodapé ficava em
+"Versão ainda não confirmada".
 
 Agora, sem passo manual:
 
@@ -124,8 +125,20 @@ Agora, sem passo manual:
    contida no commit (grafo de commits em clone `tree:0`, cerca de 4 s).
 2. O `publish-image.yml` grava essa versão no `APP_VERSION` das imagens do fork. Tag build e
    upstream não mudam. Sem release alcançável, cai no SHA curto com aviso no log.
-3. O `espelhar-tag-base.yml` cria a mesma tag no fork pela API, se ela ainda não existir. Tag
-   criada com o `GITHUB_TOKEN` não dispara workflow: não há build de tag nem `:stable` movida.
+3. O `_runtime.sh` do fork busca as tags no `origin` **e** na upstream oficial
+   (`DESKCOMM_UPSTREAM_TAGS_URL`), no mesmo namespace isolado. A conferência de ancestralidade
+   não muda.
+
+**Por que não há tag no fork:** o `GITHUB_TOKEN` não cria referência num commit cujos workflows
+diferem da `main` (403, falta a permissão `workflows`, que esse token nunca recebe), e os
+workflows do fork sempre diferem dos da upstream. Um token pessoal ou de app criaria a tag, mas
+dispararia o build de tag e publicaria a upstream pura como `:X.Y.Z` no GHCR do fork. Medido em
+07/12/2026 (PR #94). **No merge do upstream:** se ela mexer em `collect_runtime_confirmation`,
+manter a segunda busca.
+
+**O cron do agente precisa rodar de um checkout da `main`:** é o `_runtime.sh` desse checkout
+que vale. Num checkout em branch de feature, a segunda busca não existe e o rodapé volta a
+"ainda não confirmada".
 
 Resultado esperado: "Versão 1.133.0 · Personalizada". No próximo sync que trouxer uma release
 nova da upstream, o rodapé avança sozinho no deploy seguinte. Os três serviços (app, worker,
@@ -134,7 +147,7 @@ scheduler) precisam vir do mesmo build: revisão ou versão diferente entre eles
 Conferir:
 
 ```bash
-git ls-remote --tags origin 'v*'   # a tag base existe no fork
+git ls-remote --tags https://github.com/melgarafael/DeskcommCRM.git 'v1.133.0'   # a tag base existe na upstream
 docker inspect --format '{{range .Config.Env}}{{println .}}{{end}}' <imagem> | grep APP_VERSION
 ```
 
