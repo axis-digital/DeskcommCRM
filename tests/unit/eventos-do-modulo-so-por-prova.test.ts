@@ -98,7 +98,8 @@ describe("os eventos do módulo só têm uma porta de leitura", () => {
 
   it("nenhum arquivo de código além de eventos-do-modulo.ts cita as tabelas de eventos", () => {
     const fora = codigo
-      .filter((a) => a.rel !== PORTA)
+      // O schema gerado descreve tabelas; não executa consultas nem abre outra porta.
+      .filter((a) => a.rel !== PORTA && a.rel !== "lib/database.types.ts")
       .filter((a) => /extension_module_(events|cursors)/.test(semComentariosTs(readFileSync(a.abs, "utf8"))))
       .map((a) => a.rel);
     expect(

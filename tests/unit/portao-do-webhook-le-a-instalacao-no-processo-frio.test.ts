@@ -95,6 +95,12 @@ vi.mock("@/lib/channels/archived", () => ({
 
 vi.mock("@/lib/audit", () => ({ audit: async () => undefined }));
 
+// O alvo aqui é o portão HMAC e seu cache; a identidade tem prova própria.
+vi.mock("@/lib/waha/identidade-da-sessao", async (original) => ({
+  ...(await original<Record<string, unknown>>()),
+  prepararSessaoDoEvento: async (_admin: unknown, sessao: unknown) => sessao,
+}));
+
 vi.mock("@/lib/waha/ingest", async (original) => ({
   ...(await original<Record<string, unknown>>()),
   dispatchWahaEvent: async (_a: unknown, _s: unknown, envelope: unknown) => {

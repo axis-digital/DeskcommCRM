@@ -52,6 +52,15 @@ import { TEXTOS_AVISOS_DA_CENTRAL } from "./avisos-da-central";
 type Traducoes = Record<string, Partial<Record<Exclude<Idioma, "pt-BR">, string>>>;
 
 export const DICIONARIO: Traducoes = {
+  "Aguardando sincronização do histórico": { es: "Esperando la sincronización del historial" },
+  "Reconectar número anterior": { es: "Volver a conectar un número anterior" },
+  "Guardar histórico anterior ao conectar": { es: "Guardar el historial anterior al conectar" },
+  "Permite importar o histórico disponível no aparelho. A escolha é aplicada antes do QR; as conversas já salvas no CRM continuam preservadas.": { es: "Permite importar el historial disponible en el dispositivo. La elección se aplica antes del QR; las conversaciones ya guardadas en el CRM se conservan." },
+  "Escolha o número para recuperar seu histórico e suas configurações. Escaneie o QR com o mesmo número.": { es: "Elige el número para recuperar su historial y sus ajustes. Escanea el QR con el mismo número." },
+  "Carregando números anteriores…": { es: "Cargando números anteriores…" },
+  "Não foi possível ler os números anteriores. Tente novamente.": { es: "No se pudieron consultar los números anteriores. Inténtalo de nuevo." },
+  "Nenhum número anterior disponível.": { es: "No hay números anteriores disponibles." },
+  "Este número já está ligado a outra conexão. Use a conexão existente.": { es: "Este número ya está vinculado a otra conexión. Usa la conexión existente." },
   // Rótulos das etapas do GA4 (fork Axis, migration 9002): saem de EVENTOS_DE_ETAPA_DO_GA4.
   "Lead gerado": { es: "Lead generado" },
   "Lead em atendimento": { es: "Lead en atención" },

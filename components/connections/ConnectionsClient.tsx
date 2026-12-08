@@ -96,11 +96,7 @@ function errMsg(err: unknown, fallback: string, t: (texto: string) => string): s
  * padrão põe esse ID na segunda linha do toast; os demais erros mantêm a
  * mensagem/fallback que cada entrada já usava.
  */
-function mostrarErroDeConexao(
-  err: unknown,
-  fallback: string,
-  t: (texto: string) => string,
-): void {
+function mostrarErroDeConexao(err: unknown, fallback: string, t: (texto: string) => string): void {
   if (err instanceof ApiError && err.code === "connection_sync_failed") {
     showApiError(err);
     return;
@@ -206,7 +202,12 @@ export function frasesDoLoteDePausa(
         )
       : null,
     resultado.arquivados > 0
-      ? contar(resultado.arquivados, "canal arquivado fica de fora", "canais arquivados ficam de fora", t)
+      ? contar(
+          resultado.arquivados,
+          "canal arquivado fica de fora",
+          "canais arquivados ficam de fora",
+          t,
+        )
       : null,
   ];
   const mudou = enumerar(contagens, t);
@@ -260,10 +261,24 @@ export function ConnectionsClient({
   const [busyId, setBusyId] = useState<string | null>(null);
   const createKey = useRef<string | null>(null);
   const [connectionDetail, setConnectionDetail] = useState<string | null>(null);
-  const routing = useQuery({ queryKey: ["channel-routing-settings"], queryFn: () => apiClient.get<{ data: ChannelRoutingSettings }>("/api/v1/settings/routing/channels") });
+  const routing = useQuery({
+    queryKey: ["channel-routing-settings"],
+    queryFn: () =>
+      apiClient.get<{ data: ChannelRoutingSettings }>("/api/v1/settings/routing/channels"),
+  });
   const [creating, setCreating] = useState(false);
+  const [guardarHistorico, setGuardarHistorico] = useState(false);
+  const [mostrarAnteriores, setMostrarAnteriores] = useState(false);
+  const anteriores = useQuery({
+    queryKey: ["channel-sessions", "archived"],
+    queryFn: () =>
+      apiClient.get<{
+        data: Array<{ id: string; display_name: string | null; phone_number: string | null }>;
+      }>("/api/v1/channel-sessions?archived=1"),
+    enabled: mostrarAnteriores,
+  });
   const [checking, setChecking] = useState(false);
-  const [qr, setQr] = useState<{ sessionId: string; title: string } | null>(
+  const [qr, setQr] = useState<{ sessionId: string; title: string; restored?: boolean } | null>(
     qrInicial ? { sessionId: qrInicial, title: t("Escaneie o QR") } : null,
   );
   // Com a Central já aberta, o clique na faixa é navegação suave: o componente
@@ -332,20 +347,41 @@ export function ConnectionsClient({
     try {
       const res = await apiClient.post<{ data: ChannelSession }>(
         "/api/v1/channel-sessions",
-        {},
-        { idempotencyKey: createKey.current ??= randomId(), timeoutMs: 120_000 },
+        guardarHistorico ? { guardar_historico: true } : {},
+        { idempotencyKey: (createKey.current ??= randomId()), timeoutMs: 120_000 },
       );
       invalidate();
       createKey.current = null;
       setQr({ sessionId: res.data.id, title: t("Conectar novo WhatsApp") });
     } catch (err) {
       toast.error(errMsg(err, "Não foi possível iniciar a conexão.", t));
-      if (err instanceof ApiError) setConnectionDetail(JSON.stringify({ code: err.code, request_id: err.requestId, ...err.details }, null, 2));
+      if (err instanceof ApiError)
+        setConnectionDetail(
+          JSON.stringify({ code: err.code, request_id: err.requestId, ...err.details }, null, 2),
+        );
       invalidate();
     } finally {
       setCreating(false);
     }
-  }, [invalidate, t]);
+  }, [guardarHistorico, invalidate, t]);
+
+  const restaurarNumero = useCallback(
+    async (canal: { id: string; display_name: string | null; phone_number: string | null }) => {
+      setBusyId(canal.id);
+      try {
+        await apiClient.post(`/api/v1/channel-sessions/${canal.id}/reconnect`, { restore: true });
+        invalidate();
+        void qc.invalidateQueries({ queryKey: ["channel-sessions", "archived"] });
+        setMostrarAnteriores(false);
+        setQr({ sessionId: canal.id, title: t("Reconectar número anterior"), restored: true });
+      } catch (err) {
+        toast.error(errMsg(err, "Não foi possível restaurar este número. Tente novamente.", t));
+      } finally {
+        setBusyId(null);
+      }
+    },
+    [invalidate, qc, t],
+  );
 
   // Reconexão suave: a maioria das quedas é passageira (rede, container
   // reiniciado) e a credencial pareada continua boa, então o número volta sem
@@ -468,11 +504,20 @@ export function ConnectionsClient({
     invalidate();
   }, [invalidate]);
 
-  const handleConnected = useCallback(() => {
-    toast.success(t("WhatsApp conectado!"));
-    fecharQr();
-    invalidate();
-  }, [fecharQr, invalidate, t]);
+  const handleConnected = useCallback(
+    (restaurado = false) => {
+      toast.success(
+        t(
+          restaurado
+            ? "WhatsApp conectado com o histórico e as configurações anteriores."
+            : "WhatsApp conectado!",
+        ),
+      );
+      fecharQr();
+      invalidate();
+    },
+    [fecharQr, invalidate, t],
+  );
 
   return (
     <div className="flex flex-col gap-4">
@@ -543,6 +588,14 @@ export function ConnectionsClient({
               os três são a mesma escrita (`metadata.disabled`), e a diferença é
               quando — agora, ou quando o operador escolher. */}
           <AgendaDePausa canais={list} />
+          <Button
+            variant="outline"
+            size="sm"
+            disabled={!wahaConfigured}
+            onClick={() => setMostrarAnteriores((valor) => !valor)}
+          >
+            {t("Reconectar número anterior")}
+          </Button>
           <Button size="sm" disabled={creating || !wahaConfigured} onClick={handleConnectNew}>
             {creating ? (
               <CircleNotch size={14} className="animate-spin" aria-hidden />
@@ -553,9 +606,57 @@ export function ConnectionsClient({
           </Button>
         </div>
       </div>
+      <label className="flex items-center gap-2 text-sm text-muted-foreground">
+        <input
+          type="checkbox"
+          checked={guardarHistorico}
+          disabled={creating || !wahaConfigured}
+          onChange={(event) => {
+            setGuardarHistorico(event.target.checked);
+            createKey.current = null;
+          }}
+        />
+        {t("Guardar histórico anterior ao conectar")}
+      </label>
+      {guardarHistorico && (
+        <p className="text-xs text-muted-foreground">
+          {t(
+            "Permite importar o histórico disponível no aparelho. A escolha é aplicada antes do QR; as conversas já salvas no CRM continuam preservadas.",
+          )}
+        </p>
+      )}
+      {mostrarAnteriores && (
+        <Card className="flex flex-col gap-3 p-4">
+          <p className="text-sm">
+            {t(
+              "Escolha o número para recuperar seu histórico e suas configurações. Escaneie o QR com o mesmo número.",
+            )}
+          </p>
+          {anteriores.isLoading ? (
+            <p role="status">{t("Carregando números anteriores…")}</p>
+          ) : anteriores.isError ? (
+            <p role="alert">{t("Não foi possível ler os números anteriores. Tente novamente.")}</p>
+          ) : anteriores.data?.data.length === 0 ? (
+            <p>{t("Nenhum número anterior disponível.")}</p>
+          ) : (
+            anteriores.data?.data.map((canal) => (
+              <Button
+                key={canal.id}
+                variant="outline"
+                disabled={busyId !== null}
+                onClick={() => void restaurarNumero(canal)}
+              >
+                {t("Reconectar")} {channelLabel({ ...canal, waha_session_name: null }, t)}
+              </Button>
+            ))
+          )}
+        </Card>
+      )}
 
       <p className="text-sm text-muted-foreground">
-        {t("Novos canais começam em modo de teste, sem respostas automáticas até você autorizar números ou liberar o público.")}
+        {t(
+          "Novos canais começam em modo de teste, sem respostas automáticas até você autorizar números ou liberar o público.",
+        )}
       </p>
 
       {list.length > 0 ? (
@@ -583,11 +684,28 @@ export function ConnectionsClient({
           }
         />
       ) : null}
-      {connectionDetail && <details className="rounded-md border p-3 text-sm"><summary>{t("Detalhes para suporte")}</summary><pre className="mt-2 whitespace-pre-wrap break-words">{connectionDetail}</pre><Button variant="outline" size="sm" onClick={async () => {
-        if (await copyToClipboard(connectionDetail)) toast.success(t("Copiado!"));
-        else toast.error(t("Não foi possível copiar. Selecione e copie manualmente."));
-      }}>{t("Copiar detalhes")}</Button></details>}
-      <Link href="/app/settings/atendimento" className="text-sm underline max-md:flex max-md:min-h-11 max-md:items-center">{t("Configurar responsáveis por número")}</Link>
+      {connectionDetail && (
+        <details className="rounded-md border p-3 text-sm">
+          <summary>{t("Detalhes para suporte")}</summary>
+          <pre className="mt-2 break-words whitespace-pre-wrap">{connectionDetail}</pre>
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={async () => {
+              if (await copyToClipboard(connectionDetail)) toast.success(t("Copiado!"));
+              else toast.error(t("Não foi possível copiar. Selecione e copie manualmente."));
+            }}
+          >
+            {t("Copiar detalhes")}
+          </Button>
+        </details>
+      )}
+      <Link
+        href="/app/settings/atendimento"
+        className="text-sm underline max-md:flex max-md:min-h-11 max-md:items-center"
+      >
+        {t("Configurar responsáveis por número")}
+      </Link>
       {!wahaConfigured && (
         <div className="rounded-md border border-warning bg-warning-bg p-4 text-sm text-warning-fg">
           <p className="font-medium">{t("O serviço do WhatsApp não está configurado.")}</p>
@@ -738,7 +856,17 @@ export function ConnectionsClient({
                 <FunilDeEntradaDoCartao channelId={c.id} />
                 {dependeDoTransporte(c) && <ChannelAcervo channelId={c.id} />}
                 {dependeDoTransporte(c) && <ChannelHistorico channelId={c.id} />}
-                <p className="text-xs text-muted-foreground">{t(!policy ? "Consulte os responsáveis em Atendimento." : policy.mode === "legacy_unconfigured" ? "Usa todos os atendentes elegíveis da organização." : policy.mode === "restricted_empty" ? "Ninguém configurado — as conversas ficarão na fila." : "Somente as pessoas selecionadas recebem este número.")}</p>
+                <p className="text-xs text-muted-foreground">
+                  {t(
+                    !policy
+                      ? "Consulte os responsáveis em Atendimento."
+                      : policy.mode === "legacy_unconfigured"
+                        ? "Usa todos os atendentes elegíveis da organização."
+                        : policy.mode === "restricted_empty"
+                          ? "Ninguém configurado — as conversas ficarão na fila."
+                          : "Somente as pessoas selecionadas recebem este número.",
+                  )}
+                </p>
                 <div className="mt-auto flex flex-wrap gap-2">
                   <RenomearConexao
                     channelId={c.id}
@@ -775,22 +903,23 @@ export function ConnectionsClient({
                       guarda de `phone_number` é o que impede isto de alcançar um
                       número já pareado. Perguntar nos DOIS lugares — no render
                       e no clique — é de propósito: a UI pode mudar, a guarda não. */}
-                  {vivaNoTransporte && c.phone_number == null
-                    && (c.status === "FAILED" || c.status === "STOPPED") && (
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      disabled={busyId === c.id || !wahaConfigured}
-                      onClick={() => void handleGerarQrNovo(c)}
-                    >
-                      {busyId === c.id ? (
-                        <CircleNotch size={14} className="animate-spin" aria-hidden />
-                      ) : (
-                        <QrCode size={14} aria-hidden />
-                      )}
-                      {t("Gerar novo QR")}
-                    </Button>
-                  )}
+                  {vivaNoTransporte &&
+                    c.phone_number == null &&
+                    (c.status === "FAILED" || c.status === "STOPPED") && (
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        disabled={busyId === c.id || !wahaConfigured}
+                        onClick={() => void handleGerarQrNovo(c)}
+                      >
+                        {busyId === c.id ? (
+                          <CircleNotch size={14} className="animate-spin" aria-hidden />
+                        ) : (
+                          <QrCode size={14} aria-hidden />
+                        )}
+                        {t("Gerar novo QR")}
+                      </Button>
+                    )}
                   <Button variant="outline" size="sm" onClick={() => setAntiBanId(c.id)}>
                     <ShieldCheck size={14} aria-hidden />
                     {t("Proteção de envio")}
@@ -815,8 +944,8 @@ export function ConnectionsClient({
                     )}
                     {pausado ? t("Retomar") : t("Pausar")}
                   </Button>
-                  {capabilitiesOf((c.provider ?? DEFAULT_CHANNEL_PROVIDER) as ChannelProvider).groups !==
-                    "none" && (
+                  {capabilitiesOf((c.provider ?? DEFAULT_CHANNEL_PROVIDER) as ChannelProvider)
+                    .groups !== "none" && (
                     <Button variant="outline" size="sm" onClick={() => setGruposId(c.id)}>
                       <UsersThree size={14} aria-hidden />
                       {t("Grupos")}
@@ -874,6 +1003,7 @@ export function ConnectionsClient({
           wahaConfigured={wahaConfigured}
           onClose={fecharQr}
           onConnected={handleConnected}
+          historicoRestaurado={qr.restored}
           onForcePair={forcePair}
         />
       )}
@@ -926,8 +1056,7 @@ export function frasesDoImpacto(
 
   const frases: string[] = [];
   if (noInbox) frases.push(`${t("Continua no inbox:")} ${noInbox}.`);
-  if (semNumero)
-    frases.push(`${t("Fica salvo, mas sem número — para de atender:")} ${semNumero}.`);
+  if (semNumero) frases.push(`${t("Fica salvo, mas sem número — para de atender:")} ${semNumero}.`);
   // Sobra o caso em que só há registro interno (auditoria de envio): nada a
   // listar, mas o canal continua sendo arquivado, e prometer "não tem nada
   // ligado" seria falso.
@@ -1057,18 +1186,21 @@ function QrDialog({
   onClose,
   onConnected,
   onForcePair,
+  historicoRestaurado = false,
 }: {
   sessionId: string;
   title: string;
   wahaConfigured: boolean;
   onClose: () => void;
-  onConnected: () => void;
+  onConnected: (restaurado?: boolean) => void;
   onForcePair: (sessionId: string) => Promise<void>;
+  historicoRestaurado?: boolean;
 }) {
   const t = useT();
   const [status, setStatus] = useState<string>("STARTING");
   const [tick, setTick] = useState(0);
   const [pairing, setPairing] = useState(false);
+  const [erroDaIdentidade, setErroDaIdentidade] = useState<string | null>(null);
   const done = useRef(false);
 
   useEffect(() => {
@@ -1076,17 +1208,29 @@ function QrDialog({
     let cancelled = false;
     const poll = async () => {
       try {
-        const res = await apiClient.get<{ data: { status: string } }>(
-          `/api/v1/channel-sessions/${sessionId}`,
-        );
+        const res = await apiClient.get<{
+          data: {
+            status: string;
+            phone_number_conflict?: boolean;
+            reaproveitou_canal_arquivado?: boolean;
+          };
+        }>(`/api/v1/channel-sessions/${sessionId}`);
         if (cancelled) return;
         const s = res.data.status;
+        if (res.data.phone_number_conflict) {
+          setErroDaIdentidade(
+            t("Este número já está ligado a outra conexão. Use a conexão existente."),
+          );
+          return;
+        }
+        setErroDaIdentidade(null);
         setStatus(s);
         if (s === "WORKING" && !done.current) {
           done.current = true;
-          onConnected();
+          onConnected(historicoRestaurado || res.data.reaproveitou_canal_arquivado === true);
         }
-      } catch {
+      } catch (err) {
+        if (!cancelled && err instanceof ApiError) setErroDaIdentidade(err.message);
         // erro transitório de rede — o próximo tick tenta de novo
       }
     };
@@ -1104,7 +1248,7 @@ function QrDialog({
       cancelled = true;
       clearInterval(iv);
     };
-  }, [sessionId, wahaConfigured, onConnected]);
+  }, [sessionId, wahaConfigured, onConnected, historicoRestaurado, t]);
 
   // O QR do WhatsApp EXPIRA — medido no WAHA, a imagem muda a cada ~20s. Carregar
   // uma vez só (o que esta tela fazia) deixava um código morto na tela: quem
@@ -1126,24 +1270,30 @@ function QrDialog({
         <DialogHeader>
           <DialogTitle>{title}</DialogTitle>
           <DialogDescription>
-            {t(
-              "Escolha QR Code ou código de pareamento e confirme no WhatsApp do celular.",
-            )}
+            {t("Escolha QR Code ou código de pareamento e confirme no WhatsApp do celular.")}
           </DialogDescription>
         </DialogHeader>
         <div className="flex min-h-[16rem] flex-col items-center justify-center gap-3 py-2">
-          {status === "SCAN_QR_CODE" ? (
-            <PairingOptions key={sessionId} sessionId={sessionId} qr={
-            // Sem `key={tick}`: trocar só o src reaproveita o mesmo <img>, e o
-            // browser segura o frame anterior até decodificar o novo. Remontar o
-            // elemento a cada refresh é o que causaria o flash branco.
-            // eslint-disable-next-line @next/next/no-img-element
-            <img
-              src={`/api/v1/channel-sessions/${sessionId}/qr?t=${tick}`}
-              alt={t("QR Code para conectar WhatsApp")}
-              className="h-64 w-64 rounded-md border bg-white p-2"
+          {erroDaIdentidade ? (
+            <p role="alert" className="text-center text-sm text-destructive">
+              {erroDaIdentidade}
+            </p>
+          ) : status === "SCAN_QR_CODE" ? (
+            <PairingOptions
+              key={sessionId}
+              sessionId={sessionId}
+              qr={
+                // Sem `key={tick}`: trocar só o src reaproveita o mesmo <img>, e o
+                // browser segura o frame anterior até decodificar o novo. Remontar o
+                // elemento a cada refresh é o que causaria o flash branco.
+                // eslint-disable-next-line @next/next/no-img-element
+                <img
+                  src={`/api/v1/channel-sessions/${sessionId}/qr?t=${tick}`}
+                  alt={t("QR Code para conectar WhatsApp")}
+                  className="h-64 w-64 rounded-md border bg-white p-2"
+                />
+              }
             />
-            } />
           ) : status === "WORKING" ? (
             <div className="flex flex-col items-center gap-2 text-sm font-medium text-success-fg">
               <CheckCircle size={28} weight="fill" aria-hidden />

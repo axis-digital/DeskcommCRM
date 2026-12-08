@@ -10,6 +10,8 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+vi.mock("@/lib/audit", () => ({ audit: vi.fn(async () => {}) }));
+
 import type { WahaPayload } from "./envelope";
 import {
   FATOR_DA_PAUSA,
@@ -356,6 +358,19 @@ describe("importarEmRodadas", () => {
 describe("disparo e configuração", () => {
   afterEach(() => vi.unstubAllEnvs());
 
+  it("a confirmação WORKING procura o QR persistido em vez de depender deste processo", async () => {
+    vi.stubEnv("WAHA_HISTORY_IMPORT_DAYS", "365");
+    const rpc = vi.fn().mockResolvedValue({ data: true, error: null });
+    const admin = { rpc } as unknown as SupabaseClient;
+    expect(await registrarStatusParaHistorico(admin, sessao, "WORKING")).toBe(true);
+    expect(rpc).toHaveBeenCalledWith("fn_agendar_historico_do_pareamento", {
+      p_org: sessao.organization_id,
+      p_sessao: sessao.id,
+      p_status: "WORKING",
+      p_dias: 365,
+    });
+  });
+
   it("WAHA_HISTORY_IMPORT_DAYS: só inteiro positivo liga, com teto", () => {
     expect(diasDeHistoricoDoAmbiente("365")).toBe(365);
     expect(diasDeHistoricoDoAmbiente("")).toBe(0);
@@ -366,30 +381,40 @@ describe("disparo e configuração", () => {
     expect(diasDeHistoricoDoAmbiente("99999")).toBe(3650);
   });
 
-  it("WORKING sem QR antes (restart) não dispara", () => {
-    const { admin } = adminFalso();
-    expect(registrarStatusParaHistorico(admin, { ...sessao, id: "restart" }, "WORKING")).toBe(
-      false,
-    );
+  it("WORKING sem QR persistido (restart) não dispara", async () => {
+    vi.stubEnv("WAHA_HISTORY_IMPORT_DAYS", "365");
+    const rpc = vi.fn().mockResolvedValue({ data: false, error: null });
+    const admin = { rpc } as unknown as SupabaseClient;
+    await expect(
+      registrarStatusParaHistorico(admin, { ...sessao, id: "restart" }, "WORKING"),
+    ).resolves.toBe(false);
+    expect(rpc).toHaveBeenCalledOnce();
   });
 
-  it("QR → WORKING com a feature desligada não dispara", () => {
+  it("QR → WORKING com a feature desligada não dispara", async () => {
     vi.stubEnv("WAHA_HISTORY_IMPORT_DAYS", "0");
     const { admin } = adminFalso();
-    registrarStatusParaHistorico(admin, { ...sessao, id: "desligada" }, "SCAN_QR_CODE", 1_000);
-    expect(
+    await registrarStatusParaHistorico(
+      admin,
+      { ...sessao, id: "desligada" },
+      "SCAN_QR_CODE",
+      1_000,
+    );
+    await expect(
       registrarStatusParaHistorico(admin, { ...sessao, id: "desligada" }, "WORKING", 2_000),
-    ).toBe(false);
+    ).resolves.toBe(false);
+    expect(admin.rpc).not.toHaveBeenCalled();
   });
 
-  it("QR visto há mais de 30 min não conta como pareamento", () => {
+  it("QR vencido é recusado pela autoridade temporal do banco", async () => {
     vi.stubEnv("WAHA_HISTORY_IMPORT_DAYS", "365");
     vi.stubEnv("WAHA_API_BASE_URL", "http://wa-ha:3000");
     vi.stubEnv("WAHA_API_KEY", "k");
-    const { admin } = adminFalso();
-    registrarStatusParaHistorico(admin, { ...sessao, id: "velho" }, "SCAN_QR_CODE", 0);
-    expect(
-      registrarStatusParaHistorico(admin, { ...sessao, id: "velho" }, "WORKING", 31 * 60_000),
-    ).toBe(false);
+    const rpc = vi.fn().mockResolvedValue({ data: false, error: null });
+    const admin = { rpc } as unknown as SupabaseClient;
+    await expect(
+      registrarStatusParaHistorico(admin, { ...sessao, id: "velho" }, "WORKING"),
+    ).resolves.toBe(false);
+    expect(rpc.mock.calls[0]?.[1]).toMatchObject({ p_status: "WORKING" });
   });
 });

@@ -7,6 +7,7 @@ import { z } from "zod";
  */
 export const createChannelSchema = z.object({
   display_name: z.string().trim().min(1).max(80).optional(),
+  guardar_historico: z.boolean().optional(),
 });
 
 export type CreateChannelInput = z.infer<typeof createChannelSchema>;

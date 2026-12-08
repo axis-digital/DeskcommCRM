@@ -117,7 +117,61 @@ beforeEach(() => {
   listagem.schemaOutdated = false;
   getPorUrl();
 });
-afterEach(() => { cleanup(); vi.restoreAllMocks(); });
+afterEach(() => {
+  cleanup();
+  vi.restoreAllMocks();
+});
+
+describe("restauração do número e escolha antes do QR", () => {
+  it("envia a política escolhida antes de apresentar o QR", async () => {
+    listagem.data = [];
+    postMock.mockResolvedValue({ data: canal({ status: "SCAN_QR_CODE" }) });
+    render(wrap(<ConnectionsClient wahaConfigured />));
+    fireEvent.click(
+      screen.getByRole("checkbox", { name: "Guardar histórico anterior ao conectar" }),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Conectar novo WhatsApp" }));
+    await waitFor(() =>
+      expect(postMock).toHaveBeenCalledWith(
+        "/api/v1/channel-sessions",
+        { guardar_historico: true },
+        expect.any(Object),
+      ),
+    );
+  });
+
+  it("consulta anteriores só ao pedir e restaura a mesma identidade", async () => {
+    getMock.mockImplementation((url: string) =>
+      Promise.resolve({
+        data: url.endsWith("?archived=1")
+          ? [{ id: "canal-1", phone_number: "5511999999999", display_name: "Vendas" }]
+          : { status: "SCAN_QR_CODE" },
+      }),
+    );
+    postMock.mockResolvedValue({ data: { id: "canal-1", status: "SCAN_QR_CODE" } });
+    render(wrap(<ConnectionsClient wahaConfigured />));
+    expect(getMock).not.toHaveBeenCalledWith("/api/v1/channel-sessions?archived=1");
+    fireEvent.click(screen.getByRole("button", { name: "Reconectar número anterior" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Reconectar Vendas" }));
+    await waitFor(() =>
+      expect(postMock).toHaveBeenCalledWith("/api/v1/channel-sessions/canal-1/reconnect", {
+        restore: true,
+      }),
+    );
+  });
+
+  it("WORKING com conflito não fecha o QR como sucesso", async () => {
+    getMock.mockResolvedValue({ data: { status: "WORKING", phone_number_conflict: true } });
+    render(wrap(<ConnectionsClient wahaConfigured qrInicial="canal-1" />));
+    expect(
+      await screen.findByText(
+        "Este número já está ligado a outra conexão. Use a conexão existente.",
+      ),
+    ).toBeVisible();
+    expect(toastSuccess).not.toHaveBeenCalled();
+    expect(screen.getByRole("dialog")).toBeVisible();
+  });
+});
 
 describe("o selo SCAN_QR_CODE é um botão, não um rótulo", () => {
   it("canal aguardando pareamento abre o diálogo do QR pelo próprio selo", async () => {
@@ -130,9 +184,7 @@ describe("o selo SCAN_QR_CODE é um botão, não um rótulo", () => {
 
     // O diálogo pergunta ao transporte o estado da sessão e desenha o QR do
     // momento — não um rótulo parado.
-    await waitFor(() =>
-      expect(getMock).toHaveBeenCalledWith("/api/v1/channel-sessions/canal-1"),
-    );
+    await waitFor(() => expect(getMock).toHaveBeenCalledWith("/api/v1/channel-sessions/canal-1"));
     expect(await screen.findByAltText("QR Code para conectar WhatsApp")).toBeVisible();
   });
 
@@ -168,15 +220,18 @@ describe("nunca pareado em FAILED/STOPPED tem o caminho de volta", () => {
     expect(screen.getByRole("button", { name: "Gerar novo QR" })).toBeVisible();
   });
 
-  it.each(["FAILED", "STOPPED"] as const)("canal PAREADO em %s NÃO oferece o force — a credencial é dele", (status) => {
-    listagem.data = [canal({ status })];
+  it.each(["FAILED", "STOPPED"] as const)(
+    "canal PAREADO em %s NÃO oferece o force — a credencial é dele",
+    (status) => {
+      listagem.data = [canal({ status })];
 
-    render(wrap(<ConnectionsClient wahaConfigured />));
+      render(wrap(<ConnectionsClient wahaConfigured />));
 
-    expect(screen.queryByRole("button", { name: "Gerar novo QR" })).toBeNull();
-    // O caminho para um pareado é o suave, que preserva a credencial.
-    expect(screen.getByRole("button", { name: "Reconectar" })).toBeVisible();
-  });
+      expect(screen.queryByRole("button", { name: "Gerar novo QR" })).toBeNull();
+      // O caminho para um pareado é o suave, que preserva a credencial.
+      expect(screen.getByRole("button", { name: "Reconectar" })).toBeVisible();
+    },
+  );
 
   it("canal oficial (sem sessão no transporte) não oferece nenhum dos dois", () => {
     listagem.data = [canal({ waha_session_name: null, phone_number: null, status: "FAILED" })];
@@ -239,9 +294,7 @@ describe("deep-link ?qr=<id> abre o pareamento direto", () => {
 
     // É o destino da faixa "Escanear o QR": o clique tem que mostrar o QR, e
     // não a lista em que o selo costumava ser um rótulo morto.
-    await waitFor(() =>
-      expect(getMock).toHaveBeenCalledWith("/api/v1/channel-sessions/canal-1"),
-    );
+    await waitFor(() => expect(getMock).toHaveBeenCalledWith("/api/v1/channel-sessions/canal-1"));
     expect(await screen.findByAltText("QR Code para conectar WhatsApp")).toBeVisible();
   });
 
@@ -274,17 +327,24 @@ describe("?qr= com a Central já aberta (navegação suave, sem remontar)", () =
     rerender(wrap(<ConnectionsClient wahaConfigured aoFecharQrInicial={fechou} />));
     expect(screen.queryByAltText("QR Code para conectar WhatsApp")).toBeNull();
 
-    rerender(wrap(<ConnectionsClient wahaConfigured qrInicial="canal-1" aoFecharQrInicial={fechou} />));
+    rerender(
+      wrap(<ConnectionsClient wahaConfigured qrInicial="canal-1" aoFecharQrInicial={fechou} />),
+    );
     expect(await screen.findByAltText("QR Code para conectar WhatsApp")).toBeVisible();
   });
 });
 
 describe("o ?qr= só aceita id de canal", () => {
   it("UUID passa", () => {
-    expect(qrDaUrl("3f2b8c1e-9a4d-4e7f-b6c5-0d1e2f3a4b5c")).toBe("3f2b8c1e-9a4d-4e7f-b6c5-0d1e2f3a4b5c");
+    expect(qrDaUrl("3f2b8c1e-9a4d-4e7f-b6c5-0d1e2f3a4b5c")).toBe(
+      "3f2b8c1e-9a4d-4e7f-b6c5-0d1e2f3a4b5c",
+    );
   });
 
-  it.each([null, "", "canal-1", "../x", "3f2b8c1e-9a4d-4e7f-b6c5-0d1e2f3a4b5c/extra"])("%s não abre nada", (v) => {
-    expect(qrDaUrl(v)).toBeUndefined();
-  });
+  it.each([null, "", "canal-1", "../x", "3f2b8c1e-9a4d-4e7f-b6c5-0d1e2f3a4b5c/extra"])(
+    "%s não abre nada",
+    (v) => {
+      expect(qrDaUrl(v)).toBeUndefined();
+    },
+  );
 });

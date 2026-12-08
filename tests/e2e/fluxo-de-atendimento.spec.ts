@@ -124,6 +124,7 @@ async function mensagemDoCliente(page: Page, creds: CredsDoNascimento, texto: st
   const r = await page.request.post(`/api/v1/webhooks/waha/${creds.nascimento!.webhook_token}`, {
     data: {
       event: "message",
+      me: { id: "5531900000100@c.us" },
       session: creds.nascimento!.session_name,
       payload: {
         id: externalId,

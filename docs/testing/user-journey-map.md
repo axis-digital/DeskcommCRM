@@ -105,6 +105,7 @@ fonte só (`lib/onboarding/passos.ts`) — eram três listas que discordavam. Ga
 | J2.5 | WAHA derrubado (docker stop) | banner claro, botões desabilitados, 503 amigável |
 | J2.6 | Atendente (role agent) não vê botão de conectar | gate admin respeitado na UI |
 | J2.7 | AntiBanSheet: editar ritmo/janela/teto | salva, persiste em `channel_knobs`, validação de janela |
+| J2.8 | Excluir e criar uma conexão com o mesmo número `[P0]` | recupera os mesmos IDs de conversa/mensagem, agente, roteador, ritmo e grupos antes da primeira mensagem; opção de histórico anterior ao QR e restauração explícita pela tela. **PASS em bancada local em 05/12/2026** — `tests/e2e/reconexao-preserva-historico.spec.ts`, evidências em `evidence/reconexao-preserva-historico/`. App, navegador e banco reais; identidade do aparelho simulada por receptor HTTP, sem pareamento físico. Detalhes em [reconexao-whatsapp.tdd.md](reconexao-whatsapp.tdd.md) |
 
 ## J3 — Agentes de IA `[P0]` (criação) / `[P1]` (rotina)
 

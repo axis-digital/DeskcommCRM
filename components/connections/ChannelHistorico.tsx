@@ -29,7 +29,7 @@ interface Importacao {
   status: "previa" | "aguardando" | "rodando" | "erro" | "cancelada" | "concluida";
   dias?: number | null;
   escopo?: Escopo;
-  origem?: "manual" | "queda";
+  origem?: "manual" | "queda" | "pareamento";
   desde?: string | null;
   ate?: string | null;
   previa?: Previa | null;
@@ -51,7 +51,11 @@ interface Historico {
    * As mídias (áudio e imagem) do histórico deste número, com ou sem importação manual:
    * `null` num campo é "não deu para ler", nunca "zero".
    */
-  midias?: { pendentes: number | null; baixadas: number | null; indisponiveis: number | null } | null;
+  midias?: {
+    pendentes: number | null;
+    baixadas: number | null;
+    indisponiveis: number | null;
+  } | null;
   analise?: {
     total: number;
     pending: number;
@@ -122,7 +126,12 @@ export function ChannelHistorico({ channelId }: { channelId: string }) {
     refetchInterval: (q) => {
       const d = q.state.data?.data;
       const analisando = (d?.analise?.pending ?? 0) + (d?.analise?.running ?? 0) > 0;
-      return d?.importacao?.status === "rodando" || d?.recuperacao_da_queda || analisando ? 10_000 : false;
+      return d?.importacao?.status === "rodando" ||
+        d?.importacao?.status === "aguardando" ||
+        d?.recuperacao_da_queda ||
+        analisando
+        ? 10_000
+        : false;
     },
   });
 
@@ -132,7 +141,8 @@ export function ChannelHistorico({ channelId }: { channelId: string }) {
   const analise = query.data?.data.analise ?? null;
   const previaAnalise = query.data?.data.previa_analise ?? null;
   const midias = query.data?.data.midias ?? null;
-  const temMidias = !!midias && (midias.pendentes ?? 0) + (midias.baixadas ?? 0) + (midias.indisponiveis ?? 0) > 0;
+  const temMidias =
+    !!midias && (midias.pendentes ?? 0) + (midias.baixadas ?? 0) + (midias.indisponiveis ?? 0) > 0;
 
   async function acao(corpo: Record<string, unknown>) {
     setBusy(true);
@@ -151,7 +161,11 @@ export function ChannelHistorico({ channelId }: { channelId: string }) {
     setContando(true);
     setErroDaPrevia(null);
     try {
-      await apiClient.post(rota, { acao: "previa", dias, escopo }, { timeoutMs: PREVIA_TIMEOUT_MS });
+      await apiClient.post(
+        rota,
+        { acao: "previa", dias, escopo },
+        { timeoutMs: PREVIA_TIMEOUT_MS },
+      );
     } catch (err) {
       setErroDaPrevia(ehConflito(err) ? "conflito" : "rede");
     } finally {
@@ -168,31 +182,42 @@ export function ChannelHistorico({ channelId }: { channelId: string }) {
 
   if (query.isLoading) return null;
   if (query.isError) {
-    return <p role="alert" className="text-[11px] text-destructive">{frase("rede")}</p>;
+    return (
+      <p role="alert" className="text-[11px] text-destructive">
+        {frase("rede")}
+      </p>
+    );
   }
 
-  const titulo = <p className="text-xs font-medium">{t("Trazer conversas antigas para o atendimento")}</p>;
+  const titulo = (
+    <p className="text-xs font-medium">{t("Trazer conversas antigas para o atendimento")}</p>
+  );
 
   if (!guardar) {
     return (
       <div className="flex flex-col gap-1">
         {titulo}
-        <p className="text-[11px] text-muted-foreground">{t("Ligue 'Guardar o histórico' e conecte o número de novo")}</p>
+        <p className="text-[11px] text-muted-foreground">
+          {t("Ligue 'Guardar o histórico' e conecte o número de novo")}
+        </p>
       </div>
     );
   }
 
   const p = imp?.previa ?? null;
   const rodando = imp?.status === "rodando";
+  const aguardando = imp?.status === "aguardando";
   const status = imp?.status;
   // Com a recuperação da queda aberta, a manual espera: a da queda tem a vez.
   const manualBloqueada = daQueda !== null;
   // Nova prévia: sem nada, depois de prévia (refazer), cancelada ou concluída.
-  const podePedirPrevia = !rodando && status !== "erro" && !manualBloqueada;
+  const podePedirPrevia = !rodando && !aguardando && status !== "erro" && !manualBloqueada;
   const numeros = p
-    ? t(p.parcial
-        ? "Pelo menos {conversas} conversas, {mensagens} mensagens, {audios} áudios e {imagens} imagens"
-        : "{conversas} conversas, {mensagens} mensagens, {audios} áudios e {imagens} imagens")
+    ? t(
+        p.parcial
+          ? "Pelo menos {conversas} conversas, {mensagens} mensagens, {audios} áudios e {imagens} imagens"
+          : "{conversas} conversas, {mensagens} mensagens, {audios} áudios e {imagens} imagens",
+      )
         .replace("{conversas}", String(p.conversas))
         .replace("{mensagens}", String(p.mensagens))
         .replace("{audios}", String(p.audios))
@@ -203,10 +228,17 @@ export function ChannelHistorico({ channelId }: { channelId: string }) {
     (cents / 100).toLocaleString(tag, { style: "currency", currency: "USD" });
   const analisando = !!analise && analise.pending + analise.running > 0;
   const falhasDaAnalise = analise ? analise.failed + analise.dead : 0;
-  const puladosDaAnalise = previaAnalise ? previaAnalise.pulados_recusa + previaAnalise.pulados_mais_novos : 0;
+  const puladosDaAnalise = previaAnalise
+    ? previaAnalise.pulados_recusa + previaAnalise.pulados_mais_novos
+    : 0;
   const formatarData = (iso: string | null | undefined) =>
     iso
-      ? new Date(iso).toLocaleString(tag, { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" })
+      ? new Date(iso).toLocaleString(tag, {
+          day: "2-digit",
+          month: "2-digit",
+          hour: "2-digit",
+          minute: "2-digit",
+        })
       : "";
 
   return (
@@ -215,7 +247,9 @@ export function ChannelHistorico({ channelId }: { channelId: string }) {
 
       {temMidias && midias && (
         <p className="text-[11px] text-muted-foreground" data-testid="historico-midias">
-          {t("Áudios e imagens do histórico: {pendentes} aguardando, {baixadas} baixados, {indisponiveis} indisponíveis.")
+          {t(
+            "Áudios e imagens do histórico: {pendentes} aguardando, {baixadas} baixados, {indisponiveis} indisponíveis.",
+          )
             .replace("{pendentes}", String(midias.pendentes ?? "?"))
             .replace("{baixadas}", String(midias.baixadas ?? "?"))
             .replace("{indisponiveis}", String(midias.indisponiveis ?? "?"))}
@@ -232,7 +266,9 @@ export function ChannelHistorico({ channelId }: { channelId: string }) {
           {daQueda.status === "rodando" ? (
             <p className="text-[11px] text-muted-foreground">{t("Importando agora.")}</p>
           ) : (
-            <p className="text-[11px] text-muted-foreground">{t("Esperando sua vez na fila de importação.")}</p>
+            <p className="text-[11px] text-muted-foreground">
+              {t("Esperando sua vez na fila de importação.")}
+            </p>
           )}
           <p className="text-[11px] text-muted-foreground">
             {t("A importação manual fica disponível quando a recuperação da queda terminar.")}
@@ -242,7 +278,12 @@ export function ChannelHistorico({ channelId }: { channelId: string }) {
 
       {podePedirPrevia && (
         <div className="flex items-start gap-2">
-          <Switch id={idDoInterruptor} checked={soCrm} disabled={contando || busy} onCheckedChange={mudarEscopo} />
+          <Switch
+            id={idDoInterruptor}
+            checked={soCrm}
+            disabled={contando || busy}
+            onCheckedChange={mudarEscopo}
+          />
           <div className="flex flex-col">
             <label htmlFor={idDoInterruptor} className="text-[11px] font-medium">
               {t("Só contatos do CRM")}
@@ -254,17 +295,30 @@ export function ChannelHistorico({ channelId }: { channelId: string }) {
         </div>
       )}
 
-      <p className="text-[11px] text-muted-foreground">{t("Período: últimos 30, 90, 180 ou 365 dias")}</p>
+      <p className="text-[11px] text-muted-foreground">
+        {t("Período: últimos 30, 90, 180 ou 365 dias")}
+      </p>
 
-      {rodando && imp && (
+      {(rodando || aguardando) && imp && (
         <>
           <p className="text-[11px]">
-            {t("Importando: {feitas} de {conversas} conversas")
-              .replace("{feitas}", String(imp.conversas_feitas ?? 0))
-              .replace("{conversas}", String(p?.conversas ?? 0))}
+            {aguardando
+              ? t("Aguardando sincronização do histórico")
+              : t(
+                  imp.origem === "pareamento" && !p
+                    ? "Sincronizando histórico: {feitas} conversas"
+                    : "Importando: {feitas} de {conversas} conversas",
+                )
+                  .replace("{feitas}", String(imp.conversas_feitas ?? 0))
+                  .replace("{conversas}", String(p?.conversas ?? 0))}
           </p>
           <div>
-            <Button size="sm" variant="outline" disabled={busy} onClick={() => void acao({ acao: "cancelar", importacaoId: imp.id })}>
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={busy}
+              onClick={() => void acao({ acao: "cancelar", importacaoId: imp.id })}
+            >
               {t("Cancelar")}
             </Button>
           </div>
@@ -273,7 +327,9 @@ export function ChannelHistorico({ channelId }: { channelId: string }) {
 
       {status === "erro" && imp && (
         <>
-          <p role="alert" className="text-[11px] text-destructive">{t("A importação parou por um erro.")}</p>
+          <p role="alert" className="text-[11px] text-destructive">
+            {t("A importação parou por um erro.")}
+          </p>
           {imp.erro && (
             <p className="text-[11px] text-muted-foreground">
               {t("Detalhe: {erro}").replace("{erro}", resumirErroDaImportacao(imp.erro))}
@@ -282,10 +338,20 @@ export function ChannelHistorico({ channelId }: { channelId: string }) {
           {/* Erro que se repete (o mesmo chat sempre recusado) não tem saída por
               "Tentar de novo": cancelar libera o número para uma prévia nova. */}
           <div className="flex items-center gap-2">
-            <Button size="sm" variant="outline" disabled={busy} onClick={() => void acao({ acao: "retomar", importacaoId: imp.id })}>
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={busy}
+              onClick={() => void acao({ acao: "retomar", importacaoId: imp.id })}
+            >
               {t("Tentar de novo")}
             </Button>
-            <Button size="sm" variant="ghost" disabled={busy} onClick={() => void acao({ acao: "cancelar", importacaoId: imp.id })}>
+            <Button
+              size="sm"
+              variant="ghost"
+              disabled={busy}
+              onClick={() => void acao({ acao: "cancelar", importacaoId: imp.id })}
+            >
               {t("Cancelar")}
             </Button>
           </div>
@@ -296,7 +362,9 @@ export function ChannelHistorico({ channelId }: { channelId: string }) {
         <>
           <p className="text-[11px] font-medium">{t("Importação concluída")}</p>
           <p className="text-[11px] text-muted-foreground">
-            {t("{gravadas} mensagens trazidas; {indisponiveis} áudios ou imagens não estavam mais disponíveis.")
+            {t(
+              "{gravadas} mensagens trazidas; {indisponiveis} áudios ou imagens não estavam mais disponíveis.",
+            )
               .replace("{gravadas}", String(imp.mensagens_gravadas ?? 0))
               .replace("{indisponiveis}", String(imp.midias_indisponiveis ?? 0))}
           </p>
@@ -310,7 +378,10 @@ export function ChannelHistorico({ channelId }: { channelId: string }) {
           {!analisando && analise && analise.done > 0 && (
             <div className="flex items-center gap-2">
               <p className="text-[11px] text-muted-foreground">
-                {t("Análise concluída para {total} clientes.").replace("{total}", String(analise.done))}
+                {t("Análise concluída para {total} clientes.").replace(
+                  "{total}",
+                  String(analise.done),
+                )}
               </p>
               <Button asChild size="sm" variant="outline">
                 <Link href="/app/crm">{t("Ver oportunidades")}</Link>
@@ -319,51 +390,77 @@ export function ChannelHistorico({ channelId }: { channelId: string }) {
           )}
           {!analisando && falhasDaAnalise > 0 && (
             <p role="alert" className="text-[11px] text-destructive">
-              {t("{falhas} clientes não puderam ser analisados.").replace(/\{falhas\}/g, String(falhasDaAnalise))}
+              {t("{falhas} clientes não puderam ser analisados.").replace(
+                /\{falhas\}/g,
+                String(falhasDaAnalise),
+              )}
             </p>
           )}
           {!analisando && analise && (analise.gasto_cents ?? 0) > 0 && (
             <p className="text-[11px] text-muted-foreground">
-              {t("Gasto de IA desta análise até agora: {valor}.").replace("{valor}", dolares(analise.gasto_cents ?? 0))}
+              {t("Gasto de IA desta análise até agora: {valor}.").replace(
+                "{valor}",
+                dolares(analise.gasto_cents ?? 0),
+              )}
             </p>
           )}
-          {!analisando && previaAnalise && previaAnalise.nesta_rodada > 0 && !confirmandoAnalise && (
-            <div className="flex flex-col items-start gap-1">
-              {analise && analise.total > 0 && (
-                <p className="text-[11px] text-muted-foreground">
-                  {t("Faltam {restantes} clientes para analisar.").replace(
-                    "{restantes}",
-                    String(previaAnalise.nesta_rodada + previaAnalise.restantes),
-                  )}
-                </p>
-              )}
-              <Button size="sm" disabled={busy} onClick={() => setConfirmandoAnalise(true)}>
-                {analise && analise.total > 0 ? t("Analisar a próxima rodada") : t("Analisar perfis e oportunidades")}
-              </Button>
-            </div>
-          )}
+          {!analisando &&
+            previaAnalise &&
+            previaAnalise.nesta_rodada > 0 &&
+            !confirmandoAnalise && (
+              <div className="flex flex-col items-start gap-1">
+                {analise && analise.total > 0 && (
+                  <p className="text-[11px] text-muted-foreground">
+                    {t("Faltam {restantes} clientes para analisar.").replace(
+                      "{restantes}",
+                      String(previaAnalise.nesta_rodada + previaAnalise.restantes),
+                    )}
+                  </p>
+                )}
+                <Button size="sm" disabled={busy} onClick={() => setConfirmandoAnalise(true)}>
+                  {analise && analise.total > 0
+                    ? t("Analisar a próxima rodada")
+                    : t("Analisar perfis e oportunidades")}
+                </Button>
+              </div>
+            )}
           {!analisando && previaAnalise && previaAnalise.nesta_rodada > 0 && confirmandoAnalise && (
-            <div role="group" aria-label={t("Confirmar a análise")} className="flex flex-col gap-1 rounded-md border p-2">
+            <div
+              role="group"
+              aria-label={t("Confirmar a análise")}
+              className="flex flex-col gap-1 rounded-md border p-2"
+            >
               <p className="text-[11px] font-medium">
-                {t("A IA vai ler a conversa de {n} clientes nesta rodada.").replace("{n}", String(previaAnalise.nesta_rodada))}
+                {t("A IA vai ler a conversa de {n} clientes nesta rodada.").replace(
+                  "{n}",
+                  String(previaAnalise.nesta_rodada),
+                )}
               </p>
               {previaAnalise.restantes > 0 && (
                 <p className="text-[11px] text-muted-foreground">
-                  {t("Cada rodada analisa no máximo {teto} clientes. Os outros {restantes} ficam para a próxima rodada.")
+                  {t(
+                    "Cada rodada analisa no máximo {teto} clientes. Os outros {restantes} ficam para a próxima rodada.",
+                  )
                     .replace("{teto}", String(previaAnalise.teto_da_rodada))
                     .replace("{restantes}", String(previaAnalise.restantes))}
                 </p>
               )}
               <p className="text-[11px] text-muted-foreground">
                 {previaAnalise.estimativa_cents === null
-                  ? t("Ainda não há gasto de IA registrado para estimar o custo. O limite de {teto} clientes por rodada segura o gasto.")
-                      .replace("{teto}", String(previaAnalise.teto_da_rodada))
-                  : t("Custo estimado: até {valor}.").replace("{valor}", dolares(previaAnalise.estimativa_cents))}
+                  ? t(
+                      "Ainda não há gasto de IA registrado para estimar o custo. O limite de {teto} clientes por rodada segura o gasto.",
+                    ).replace("{teto}", String(previaAnalise.teto_da_rodada))
+                  : t("Custo estimado: até {valor}.").replace(
+                      "{valor}",
+                      dolares(previaAnalise.estimativa_cents),
+                    )}
               </p>
               <p className="text-[11px] text-muted-foreground">
                 {(previaAnalise.teto_mensal_cents === null
                   ? t("Sai do mesmo saldo de IA do atendimento. Gasto deste mês: {gasto}.")
-                  : t("Sai do mesmo saldo de IA do atendimento. Gasto deste mês: {gasto} de {limite}.")
+                  : t(
+                      "Sai do mesmo saldo de IA do atendimento. Gasto deste mês: {gasto} de {limite}.",
+                    )
                 )
                   .replace("{gasto}", dolares(previaAnalise.gasto_do_mes_cents))
                   .replace("{limite}", dolares(previaAnalise.teto_mensal_cents ?? 0))}
@@ -381,9 +478,17 @@ export function ChannelHistorico({ channelId }: { channelId: string }) {
                     });
                   }}
                 >
-                  {t("Confirmar e analisar {n} clientes").replace("{n}", String(previaAnalise.nesta_rodada))}
+                  {t("Confirmar e analisar {n} clientes").replace(
+                    "{n}",
+                    String(previaAnalise.nesta_rodada),
+                  )}
                 </Button>
-                <Button size="sm" variant="ghost" disabled={busy} onClick={() => setConfirmandoAnalise(false)}>
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  disabled={busy}
+                  onClick={() => setConfirmandoAnalise(false)}
+                >
                   {t("Cancelar")}
                 </Button>
               </div>
@@ -391,8 +496,9 @@ export function ChannelHistorico({ channelId }: { channelId: string }) {
           )}
           {!analisando && puladosDaAnalise > 0 && (
             <p className="text-[11px] text-muted-foreground">
-              {t("{n} clientes ficam de fora: recusaram atendimento por IA ou já têm informação mais nova no CRM.")
-                .replace("{n}", String(puladosDaAnalise))}
+              {t(
+                "{n} clientes ficam de fora: recusaram atendimento por IA ou já têm informação mais nova no CRM.",
+              ).replace("{n}", String(puladosDaAnalise))}
             </p>
           )}
           <p className="text-[11px] text-muted-foreground">
@@ -416,10 +522,19 @@ export function ChannelHistorico({ channelId }: { channelId: string }) {
         </>
       )}
 
-      {(status === "previa" || status === "rodando" || status === "erro") && (
+      {(status === "previa" ||
+        status === "aguardando" ||
+        status === "rodando" ||
+        status === "erro") && (
         <>
-          <p className="text-[11px] text-muted-foreground">{t("Nenhuma mensagem antiga será respondida pela IA nem dispara automação.")}</p>
-          <p className="text-[11px] text-muted-foreground">{t("Áudios e imagens antigos que o WhatsApp não guarda mais aparecem como indisponíveis.")}</p>
+          <p className="text-[11px] text-muted-foreground">
+            {t("Nenhuma mensagem antiga será respondida pela IA nem dispara automação.")}
+          </p>
+          <p className="text-[11px] text-muted-foreground">
+            {t(
+              "Áudios e imagens antigos que o WhatsApp não guarda mais aparecem como indisponíveis.",
+            )}
+          </p>
         </>
       )}
 
@@ -433,7 +548,9 @@ export function ChannelHistorico({ channelId }: { channelId: string }) {
             onChange={(e) => setDias(Number(e.target.value))}
           >
             {DIAS.map((d) => (
-              <option key={d} value={d}>{t("{dias} dias").replace("{dias}", String(d))}</option>
+              <option key={d} value={d}>
+                {t("{dias} dias").replace("{dias}", String(d))}
+              </option>
             ))}
           </select>
           <Button
@@ -448,7 +565,9 @@ export function ChannelHistorico({ channelId }: { channelId: string }) {
       )}
 
       {erroDaPrevia && (
-        <p role="alert" className="text-[11px] text-destructive">{frase(erroDaPrevia)}</p>
+        <p role="alert" className="text-[11px] text-destructive">
+          {frase(erroDaPrevia)}
+        </p>
       )}
     </div>
   );

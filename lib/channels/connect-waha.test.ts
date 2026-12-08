@@ -457,6 +457,42 @@ describe("limite de números do plano", () => {
 });
 
 describe("a opção por conexão do acervo (#999)", () => {
+  it("salva a escolha antes de criar a sessão e apresentar o QR", async () => {
+    const f = fixture({ metadata: { ai_gate: "allowlist" } });
+    const update = vi.fn();
+    const builder = {
+      update: (patch: unknown) => {
+        update(patch);
+        return builder;
+      },
+      eq: () => builder,
+      select: () => builder,
+      maybeSingle: async () => ({ data: { id: key }, error: null }),
+    };
+    vi.mocked(f.db.from).mockReturnValueOnce(builder as never);
+    await connectWahaChannel(f.db, f.db, f.transport, { ...f.input, guardarHistorico: true });
+    expect(update).toHaveBeenCalledWith({
+      metadata: { ai_gate: "allowlist", guardar_historico: true },
+    });
+    expect(update.mock.invocationCallOrder[0]).toBeLessThan(
+      f.transport.createSession.mock.invocationCallOrder[0]!,
+    );
+    expect(f.transport.createSession).toHaveBeenCalledWith("owned", { guardarHistorico: true });
+  });
+
+  it("não usa a mesma chave idempotente para políticas de histórico diferentes", async () => {
+    const desligado = fixture();
+    const ligado = fixture();
+    await connectWahaChannel(desligado.db, desligado.db, desligado.transport, desligado.input);
+    await connectWahaChannel(ligado.db, ligado.db, ligado.transport, {
+      ...ligado.input,
+      guardarHistorico: true,
+    });
+    expect(vi.mocked(desligado.db.rpc).mock.calls[0]?.[1]?.p_hash).not.toBe(
+      vi.mocked(ligado.db.rpc).mock.calls[0]?.[1]?.p_hash,
+    );
+  });
+
   it("pede o store na criação SÓ quando o canal tem a opção ligada", async () => {
     const ligado = fixture({ metadata: { guardar_historico: true } });
     await connectWahaChannel(ligado.db, ligado.db, ligado.transport, ligado.input);

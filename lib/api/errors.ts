@@ -196,6 +196,12 @@ export const ApiErrorCodes = {
   next_action_absent: "next_action_absent", // decisão sobre proposta que não existe (mais) [wave 4]
   next_action_changed: "next_action_changed", // o agente reescreveu a proposta entre o render e o clique
   channel_archived: "channel_archived", // ação sobre canal que o usuário excluiu (a linha só sobrevive como âncora das FKs)
+  // Identidade permanente do número: Spec 03, persistência e reconexão.
+  channel_number_changed: "channel_number_changed",
+  channel_history_conflict: "channel_history_conflict",
+  channel_identity_invalid: "channel_identity_invalid",
+  channel_session_archived: "channel_session_archived",
+  channel_session_replaced: "channel_session_replaced",
   // POST /api/v1/ai/followups/enrollments numa instalação SEM número conectado
   // (#3923): `fn_service_begin` levanta `service_channel_not_found` e o banco
   // está certo — sem canal não há conversa para abrir. Era 500 sem corpo; agora
@@ -469,6 +475,8 @@ export const ApiErrorCodes = {
   base_publica_nao_configurada: "base_publica_nao_configurada", // 503: NEXT_PUBLIC_APP_URL ausente, placeholder ou da própria máquina — o webhook único da instalação não é registrado
   waha_error: "waha_error",
   connection_sync_failed: "connection_sync_failed", // 502: o WAHA subiu a sessão, mas o CRM não gravou o estado em channel_sessions
+  connection_identity_pending: "connection_identity_pending", // 503: confirmar o vínculo antes de aceitar mensagens
+  connection_configuration_pending: "connection_configuration_pending", // 503: reaplicar configuração desejada antes da ingestão
   channel_unavailable: "channel_unavailable", // 502: o transporte do canal não respondeu (ex.: listar grupos com a sessão fora de WORKING)
   // 409: a agenda do aparelho não é entregue com o store da sessão desligado
   // (a opção "Guardar o histórico anterior à vinculação"). Código próprio, e

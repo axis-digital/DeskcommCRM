@@ -161,8 +161,11 @@ function makeDb(opts: DbOpts = {}): Registro {
 
     private casam(): Linha[] {
       const linhas = tabelas[this.table] ?? [];
-      return linhas.filter((l) => this.filtros.every(([c, v]) => (l[c] ?? null) === v)
-        && this.inclusoes.every(([c, values]) => values.includes(l[c])));
+      return linhas.filter(
+        (l) =>
+          this.filtros.every(([c, v]) => (l[c] ?? null) === v) &&
+          this.inclusoes.every(([c, values]) => values.includes(l[c])),
+      );
     }
 
     private executar(): { data: unknown; error: unknown; count?: number } {
@@ -171,7 +174,11 @@ function makeDb(opts: DbOpts = {}): Registro {
         if (error) return { data: null, error };
         let achadas = this.casam();
         const order = this.ordenacao;
-        if (order) achadas.sort((a, b) => String(a[order.col]).localeCompare(String(b[order.col])) * (order.ascending ? 1 : -1));
+        if (order)
+          achadas.sort(
+            (a, b) =>
+              String(a[order.col]).localeCompare(String(b[order.col])) * (order.ascending ? 1 : -1),
+          );
         if (this.limite !== undefined) achadas = achadas.slice(0, this.limite);
         if (this.contar) return { data: null, error: null, count: achadas.length };
         if (this.head) return { data: null, error: null };
@@ -199,7 +206,8 @@ function makeDb(opts: DbOpts = {}): Registro {
     }
 
     then<R1 = unknown, R2 = never>(
-      onOk?: ((v: { data: unknown; error: unknown; count?: number }) => R1 | PromiseLike<R1>) | null,
+      onOk?:
+        ((v: { data: unknown; error: unknown; count?: number }) => R1 | PromiseLike<R1>) | null,
       onErr?: ((r: unknown) => R2 | PromiseLike<R2>) | null,
     ): PromiseLike<R1 | R2> {
       return Promise.resolve(this.executar()).then(onOk, onErr);
@@ -207,6 +215,13 @@ function makeDb(opts: DbOpts = {}): Registro {
   }
 
   const client = {
+    rpc: async (_fn: string, args: Record<string, unknown>) => {
+      const linha = tabelas.channel_sessions?.find(
+        (r) => r.id === args.p_sessao && r.organization_id === args.p_org,
+      );
+      if (linha && args.p_numero) linha.phone_number = args.p_numero;
+      return { data: linha?.id ?? null, error: null };
+    },
     from: (table: string) => ({
       select: (cols?: string, o?: { count?: string; head?: boolean }) =>
         new Q(table, "select").select(cols, o),
@@ -236,7 +251,12 @@ function authOk(): void {
     org: { orgId: ORG, name: "Org", role: "admin" },
   });
   vi.mocked(loadAuthUser).mockResolvedValue(user);
-  vi.mocked(orgAtivaSemPortao).mockResolvedValue({ orgId: ORG, name: "Org", role: "admin", org_status: "active" });
+  vi.mocked(orgAtivaSemPortao).mockResolvedValue({
+    orgId: ORG,
+    name: "Org",
+    role: "admin",
+    org_status: "active",
+  });
 }
 
 /** Transporte do canal pareado por QR, registrando a ordem junto com o banco. */
@@ -248,7 +268,11 @@ function wahaOk(registro: Registro) {
     deleteSession: vi.fn(async () => {
       registro.eventos.push("waha:delete");
     }),
-    getVerifiedSession: vi.fn(async () => ({ name: "org_2222_abc", status: "WORKING", me: { id: "5531999998888@c.us" } })),
+    getVerifiedSession: vi.fn(async () => ({
+      name: "org_2222_abc",
+      status: "WORKING",
+      me: { id: "5531999998888@c.us" },
+    })),
   };
   vi.mocked(getWahaClient).mockReturnValue(cliente as never);
   return cliente;
@@ -443,8 +467,11 @@ describe("DELETE /api/v1/channel-sessions/[id]", () => {
     expect(waha.logoutSession).toHaveBeenCalledWith("org_2222_abc");
     expect(waha.deleteSession).not.toHaveBeenCalled();
     expect(db.escritas).toHaveLength(1);
-    expect(db.escritas[0]).toMatchObject({ tipo: "update", table: "channel_sessions",
-      patch: { status: "FAILED", status_reason: "connection_repair_required" } });
+    expect(db.escritas[0]).toMatchObject({
+      tipo: "update",
+      table: "channel_sessions",
+      patch: { status: "FAILED", status_reason: "connection_repair_required" },
+    });
     expect(db.escritas[0]?.patch).not.toHaveProperty("archived_at");
     expect(db.escritas[0]?.filtros).toContainEqual(["organization_id", ORG]);
     expect(audit).not.toHaveBeenCalled();
@@ -452,33 +479,68 @@ describe("DELETE /api/v1/channel-sessions/[id]", () => {
 
   it("lease vigente da mesma org e canal bloqueia exclusão sem efeito", async () => {
     authOk();
-    const db = makeDb({ rows: { channel_connection_requests: [
-      { id: "expired", organization_id: ORG, channel_session_id: CANAL, state: "processing", lease_until: new Date(Date.now() - 60000).toISOString() },
-      { id: "busy", organization_id: ORG, channel_session_id: CANAL, state: "processing", lease_until: new Date(Date.now() + 60000).toISOString() },
-    ] } });
-    const waha = wahaOk(db); const { DELETE } = await import("./route");
+    const db = makeDb({
+      rows: {
+        channel_connection_requests: [
+          {
+            id: "expired",
+            organization_id: ORG,
+            channel_session_id: CANAL,
+            state: "processing",
+            lease_until: new Date(Date.now() - 60000).toISOString(),
+          },
+          {
+            id: "busy",
+            organization_id: ORG,
+            channel_session_id: CANAL,
+            state: "processing",
+            lease_until: new Date(Date.now() + 60000).toISOString(),
+          },
+        ],
+      },
+    });
+    const waha = wahaOk(db);
+    const { DELETE } = await import("./route");
     const res = await DELETE(reqDelete(), ctx());
-    expect(res.status).toBe(409);expect((await res.json()).error.code).toBe("connection_in_progress");
-    expect(db.escritas).toEqual([]);expect(waha.logoutSession).not.toHaveBeenCalled();expect(waha.deleteSession).not.toHaveBeenCalled();
+    expect(res.status).toBe(409);
+    expect((await res.json()).error.code).toBe("connection_in_progress");
+    expect(db.escritas).toEqual([]);
+    expect(waha.logoutSession).not.toHaveBeenCalled();
+    expect(waha.deleteSession).not.toHaveBeenCalled();
   });
 
-  it.each(["other_tenant", "other_channel", "failed", "expired"])("recibo %s não bloqueia a exclusão autorizada", async (scenario) => {
-    authOk();
-    const receipt = { id: "r1", organization_id: scenario === "other_tenant" ? OUTRA_ORG : ORG,
-      channel_session_id: scenario === "other_channel" ? USER : CANAL,
-      state: scenario === "failed" ? "failed" : "processing",
-      lease_until: new Date(Date.now() + (scenario === "expired" ? -60000 : 60000)).toISOString() };
-    const db = makeDb({ rows: { channel_connection_requests: [receipt] } });
-    const waha = wahaOk(db);const { DELETE } = await import("./route");
-    expect((await DELETE(reqDelete(), ctx())).status).toBe(200);
-    expect(waha.logoutSession).toHaveBeenCalledWith("org_2222_abc");expect(waha.deleteSession).toHaveBeenCalledWith("org_2222_abc");
-  });
+  it.each(["other_tenant", "other_channel", "failed", "expired"])(
+    "recibo %s não bloqueia a exclusão autorizada",
+    async (scenario) => {
+      authOk();
+      const receipt = {
+        id: "r1",
+        organization_id: scenario === "other_tenant" ? OUTRA_ORG : ORG,
+        channel_session_id: scenario === "other_channel" ? USER : CANAL,
+        state: scenario === "failed" ? "failed" : "processing",
+        lease_until: new Date(Date.now() + (scenario === "expired" ? -60000 : 60000)).toISOString(),
+      };
+      const db = makeDb({ rows: { channel_connection_requests: [receipt] } });
+      const waha = wahaOk(db);
+      const { DELETE } = await import("./route");
+      expect((await DELETE(reqDelete(), ctx())).status).toBe(200);
+      expect(waha.logoutSession).toHaveBeenCalledWith("org_2222_abc");
+      expect(waha.deleteSession).toHaveBeenCalledWith("org_2222_abc");
+    },
+  );
 
   it("erro ao consultar reserva retorna503 sem revogar nem escrever", async () => {
-    authOk();const db = makeDb({ readError: (table) => table === "channel_connection_requests" ? { message: "DB unavailable" } : null });
-    const waha = wahaOk(db);const { DELETE } = await import("./route");
+    authOk();
+    const db = makeDb({
+      readError: (table) =>
+        table === "channel_connection_requests" ? { message: "DB unavailable" } : null,
+    });
+    const waha = wahaOk(db);
+    const { DELETE } = await import("./route");
     expect((await DELETE(reqDelete(), ctx())).status).toBe(503);
-    expect(db.escritas).toEqual([]);expect(waha.logoutSession).not.toHaveBeenCalled();expect(waha.deleteSession).not.toHaveBeenCalled();
+    expect(db.escritas).toEqual([]);
+    expect(waha.logoutSession).not.toHaveBeenCalled();
+    expect(waha.deleteSession).not.toHaveBeenCalled();
   });
 
   it("canal de outra organização → 404, nenhuma escrita, nenhuma revogação", async () => {
@@ -576,12 +638,16 @@ describe("DELETE /api/v1/channel-sessions/[id]", () => {
 
 describe("GET /api/v1/channel-sessions/[id]", () => {
   it("erro de identidade/transporte não publica status nem grava saúde", async () => {
-    authOk();const db = makeDb();const waha = wahaOk(db);
+    authOk();
+    const db = makeDb();
+    const waha = wahaOk(db);
     waha.getVerifiedSession.mockRejectedValue(new Error("session_identity_mismatch"));
     const { GET } = await import("./route");
     const res = await GET(reqGet(), ctx());
-    expect(res.status).toBe(502);expect((await res.json()).error.code).toBe("connection_status_failed");
-    expect(waha.getVerifiedSession).toHaveBeenCalledWith("org_2222_abc");expect(db.escritas).toEqual([]);
+    expect(res.status).toBe(502);
+    expect((await res.json()).error.code).toBe("connection_status_failed");
+    expect(waha.getVerifiedSession).toHaveBeenCalledWith("org_2222_abc");
+    expect(db.escritas).toEqual([]);
   });
 
   it("?impact=1 devolve o preflight — o diálogo sabe o desfecho ANTES do clique", async () => {
@@ -611,6 +677,82 @@ describe("GET /api/v1/channel-sessions/[id]", () => {
     });
   });
 
+  describe("reconectar o mesmo número reaproveita o canal arquivado", () => {
+    const VELHA = "55555555-5555-4555-8555-555555555555";
+
+    it("sessão nova sem número + número já visto num canal arquivado → responde como o canal arquivado e grava a saúde NELE", async () => {
+      authOk();
+      const db = makeDb({
+        sessions: [canal({ phone_number: null, status: "STARTING" }), canal({ id: VELHA })],
+      });
+      wahaOk(db);
+      const rpc = vi.fn(async () => ({ data: VELHA, error: null }));
+      vi.mocked(createAdminClient).mockReturnValue({ ...(await createClient()), rpc } as never);
+      const { GET } = await import("./route");
+
+      const body = await (await GET(reqGet(), ctx())).json();
+
+      expect(rpc).toHaveBeenCalledWith("fn_confirmar_identidade_canal", {
+        p_org: ORG,
+        p_sessao: CANAL,
+        p_numero: "5531999998888",
+      });
+      expect(body.data.id).toBe(VELHA);
+      expect(body.data.reaproveitou_canal_arquivado).toBe(true);
+      // O carimbo de saúde vai para a sessão que ASSUMIU, nunca para a lápide.
+      const escrita = db.escritas.find((e) => e.table === "channel_sessions");
+      expect(escrita?.filtros).toContainEqual(["id", VELHA]);
+    });
+
+    it("falha transitória mantém o vínculo pendente sem consolidar um canal novo", async () => {
+      authOk();
+      const db = makeDb({ sessions: [canal({ phone_number: null, status: "STARTING" })] });
+      wahaOk(db);
+      const rpc = vi.fn(async () => ({ data: null, error: { code: "XX000", message: "boom" } }));
+      vi.mocked(createAdminClient).mockReturnValue({ rpc } as never);
+      const { GET } = await import("./route");
+
+      const body = await (await GET(reqGet(), ctx())).json();
+
+      expect(body.error.code).toBe("connection_identity_pending");
+      expect(db.escritas).toHaveLength(0);
+    });
+
+    it("canal que já tem número não tenta adotar", async () => {
+      authOk();
+      const db = makeDb();
+      wahaOk(db);
+      const rpc = vi.fn();
+      vi.mocked(createAdminClient).mockReturnValue({ rpc } as never);
+      const { GET } = await import("./route");
+
+      await GET(reqGet(), ctx());
+
+      expect(rpc).not.toHaveBeenCalled();
+    });
+
+    it("o id da LÁPIDE (que a tela ainda segura) resolve para a sessão que assumiu", async () => {
+      authOk();
+      const db = makeDb({
+        sessions: [
+          canal({
+            metadata: { adotada_por: VELHA },
+            archived_at: "2026-12-04T10:00:00Z",
+            status: "STOPPED",
+          }),
+          canal({ id: VELHA, waha_session_name: "org_2222_abc" }),
+        ],
+      });
+      const waha = wahaOk(db);
+      const { GET } = await import("./route");
+
+      const body = await (await GET(reqGet(), ctx())).json();
+
+      expect(body.data.id).toBe(VELHA);
+      expect(waha.getVerifiedSession).toHaveBeenCalledWith("org_2222_abc");
+    });
+  });
+
   it("sem ?impact=1 não paga as contagens — a rota é pollada esperando o QR", async () => {
     authOk();
     const db = makeDb();
@@ -624,22 +766,39 @@ describe("GET /api/v1/channel-sessions/[id]", () => {
    * ⭐ O update do health check tinha o `error` DESCARTADO: a linha nova ficava
    * sem telefone e nada na tela dizia por quê.
    */
-  it("número já usado por outro canal ativo → regrava sem o telefone e NOMEIA o conflito", async () => {
+  it("número com outro vínculo ativo retorna conflito antes de escrever saúde ou telefone", async () => {
     authOk();
     const db = makeDb({
       sessions: [canal({ phone_number: null })],
-      writeError: (n) => (n === 1 ? { code: "23505", message: "duplicate key" } : null),
     });
     wahaOk(db);
+    vi.mocked(createAdminClient).mockReturnValue({
+      rpc: async () => ({
+        data: null,
+        error: { code: "P0001", message: "channel_history_conflict" },
+      }),
+    } as never);
     const { GET } = await import("./route");
     const res = await GET(reqGet(), ctx());
     const body = await res.json();
 
-    expect(res.status).toBe(200);
-    expect(body.data.phone_number_conflict).toBe(true);
-    expect(body.data.phone_number).toBeNull();
-    expect(db.escritas).toHaveLength(2);
-    expect(db.escritas[1]?.patch).not.toHaveProperty("phone_number");
+    expect(res.status).toBe(409);
+    expect(body.error.code).toBe("channel_history_conflict");
+    expect(db.escritas).toHaveLength(0);
+  });
+
+  it("consulta sem transporte não expõe metadata de acesso ou números de teste", async () => {
+    authOk();
+    makeDb({
+      sessions: [
+        canal({ metadata: { ai_test_phone_numbers: ["numero-privado"], adotada_por: "invalida" } }),
+      ],
+    });
+    vi.mocked(getWahaClient).mockReturnValue(null);
+    const { GET } = await import("./route");
+    const body = await (await GET(reqGet(), ctx())).json();
+    expect(body.data).not.toHaveProperty("metadata");
+    expect(JSON.stringify(body)).not.toContain("numero-privado");
   });
 
   it("erro de banco que NÃO é conflito de número → 500, nunca engolido", async () => {
@@ -780,9 +939,7 @@ describe("#1023 — a conexão removida fecha o próprio aviso", () => {
     await DELETE(reqDelete(), ctx());
 
     // Só a linha do canal. Sem aviso aberto e sem episódio, não há update.
-    expect(db.escritas.map((e) => `${e.tipo}:${e.table}`)).toEqual([
-      "delete:channel_sessions",
-    ]);
+    expect(db.escritas.map((e) => `${e.tipo}:${e.table}`)).toEqual(["delete:channel_sessions"]);
   });
 
   it("o aviso de OUTRA conexão continua aberto — ela pode seguir caída", async () => {
@@ -837,7 +994,7 @@ describe("#1023 — a conexão removida fecha o próprio aviso", () => {
     );
   });
 
-  it("erro ao RESOLVER os avisos → auditoria diz \"falhou\", não \"resolvido\"", async () => {
+  it('erro ao RESOLVER os avisos → auditoria diz "falhou", não "resolvido"', async () => {
     authOk();
     const warn = vi.spyOn(logger, "warn").mockImplementation(() => undefined);
     const db = makeDb({
@@ -1055,7 +1212,14 @@ describe("#1334 — a conexão oficial devolve o webhook do número à Meta", ()
   it("canal oficial já sem credencial → não chama a Graph e diz por quê", async () => {
     authOk();
     const db = makeDb({
-      sessions: [canal({ provider: "meta_cloud", waha_session_name: null, meta_phone_number_id: "1234567890", meta_token_encrypted: null })],
+      sessions: [
+        canal({
+          provider: "meta_cloud",
+          waha_session_name: null,
+          meta_phone_number_id: "1234567890",
+          meta_token_encrypted: null,
+        }),
+      ],
       rows: historico,
     });
     wahaOk(db);

@@ -98,7 +98,11 @@ beforeEach(() => {
   listagem.isError = false;
   listagem.schemaOutdated = false;
 });
-afterEach(() => { cleanup(); vi.unstubAllGlobals(); vi.restoreAllMocks(); });
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+});
 
 describe("listagem que falhou não vira 'primeira instalação'", () => {
   it("erro de carregamento aparece como erro, e não como zero número", () => {
@@ -168,7 +172,7 @@ describe("Reconectar não é oferecido a quem não vive no transporte", () => {
 
     render(wrap(<ConnectionsClient wahaConfigured />));
 
-    expect(screen.queryByRole("button", { name: /Reconectar/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /^Reconectar$/ })).not.toBeInTheDocument();
     // Não-vacuidade: o card É o do canal oficial, e as ações dele continuam lá.
     expect(screen.getByRole("button", { name: "Excluir Oficial" })).toBeInTheDocument();
   });
@@ -176,7 +180,7 @@ describe("Reconectar não é oferecido a quem não vive no transporte", () => {
   it("número pareado por QR continua recebendo o botão", () => {
     render(wrap(<ConnectionsClient wahaConfigured />));
 
-    expect(screen.getByRole("button", { name: /Reconectar/ })).toBeEnabled();
+    expect(screen.getByRole("button", { name: /^Reconectar$/ })).toBeEnabled();
   });
 });
 
@@ -190,7 +194,9 @@ describe("diálogo de exclusão diz a verdade antes do clique", () => {
     await waitFor(() =>
       expect(getMock).toHaveBeenCalledWith("/api/v1/channel-sessions/canal-1?impact=1"),
     );
-    expect(await screen.findByText("Continua no inbox: 12 conversas e 340 mensagens.")).toBeInTheDocument();
+    expect(
+      await screen.findByText("Continua no inbox: 12 conversas e 340 mensagens."),
+    ).toBeInTheDocument();
     expect(
       screen.getByText("Fica salvo, mas sem número — para de atender: 1 roteador de IA."),
     ).toBeInTheDocument();
@@ -217,7 +223,9 @@ describe("diálogo de exclusão diz a verdade antes do clique", () => {
     render(wrap(<ConnectionsClient wahaConfigured />));
     fireEvent.click(screen.getByRole("button", { name: "Excluir Vendas" }));
 
-    expect(await screen.findByText(/Não foi possível verificar o que está ligado/)).toBeInTheDocument();
+    expect(
+      await screen.findByText(/Não foi possível verificar o que está ligado/),
+    ).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Excluir" })).toBeEnabled();
   });
 
@@ -235,9 +243,7 @@ describe("diálogo de exclusão diz a verdade antes do clique", () => {
       expect(deleteMock).toHaveBeenCalledWith("/api/v1/channel-sessions/canal-1"),
     );
     await waitFor(() =>
-      expect(toastSuccess).toHaveBeenCalledWith(
-        "Canal removido. 12 conversas continuam no inbox.",
-      ),
+      expect(toastSuccess).toHaveBeenCalledWith("Canal removido. 12 conversas continuam no inbox."),
     );
   });
 });
@@ -300,24 +306,30 @@ describe("frasesDoImpacto", () => {
   });
 });
 
-
 describe("copiar detalhes de conexão no self-host HTTP", () => {
-  it.each([true, false])("fallback execCommand=%s dá feedback e preserva detalhe", async (copied) => {
-    listagem.data = [];
-    getMock.mockResolvedValue({ data: { channels: [], members: [] } });
-    postMock.mockRejectedValue(new ApiError(502, "connection_repair_required", { operation: "start" }, "request-owned"));
-    vi.stubGlobal("navigator", {});
-    document.execCommand = vi.fn().mockReturnValue(copied);
-    render(wrap(<ConnectionsClient wahaConfigured />));
-    fireEvent.click(screen.getByRole("button", { name: "Conectar novo WhatsApp" }));
-    const details = await screen.findByText(/request-owned/);
-    fireEvent.click(screen.getByText("Detalhes para suporte"));
-    fireEvent.click(screen.getByRole("button", { name: "Copiar detalhes" }));
-    await waitFor(() => expect(document.execCommand).toHaveBeenCalledWith("copy"));
-    await waitFor(() => expect(copied ? toastSuccess : toastError).toHaveBeenCalledWith(
-      copied ? "Copiado!" : "Não foi possível copiar. Selecione e copie manualmente.",
-    ));
-    expect(details).toHaveTextContent("connection_repair_required");
-    expect(details).toHaveTextContent("request-owned");
-  });
+  it.each([true, false])(
+    "fallback execCommand=%s dá feedback e preserva detalhe",
+    async (copied) => {
+      listagem.data = [];
+      getMock.mockResolvedValue({ data: { channels: [], members: [] } });
+      postMock.mockRejectedValue(
+        new ApiError(502, "connection_repair_required", { operation: "start" }, "request-owned"),
+      );
+      vi.stubGlobal("navigator", {});
+      document.execCommand = vi.fn().mockReturnValue(copied);
+      render(wrap(<ConnectionsClient wahaConfigured />));
+      fireEvent.click(screen.getByRole("button", { name: "Conectar novo WhatsApp" }));
+      const details = await screen.findByText(/request-owned/);
+      fireEvent.click(screen.getByText("Detalhes para suporte"));
+      fireEvent.click(screen.getByRole("button", { name: "Copiar detalhes" }));
+      await waitFor(() => expect(document.execCommand).toHaveBeenCalledWith("copy"));
+      await waitFor(() =>
+        expect(copied ? toastSuccess : toastError).toHaveBeenCalledWith(
+          copied ? "Copiado!" : "Não foi possível copiar. Selecione e copie manualmente.",
+        ),
+      );
+      expect(details).toHaveTextContent("connection_repair_required");
+      expect(details).toHaveTextContent("request-owned");
+    },
+  );
 });

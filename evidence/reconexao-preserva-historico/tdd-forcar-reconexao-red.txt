@@ -1,0 +1,36 @@
+ RUN  v4.1.11 /root/worktrees/deskcomm-whatsapp-persistencia
+
+stderr | tests/unit/canal-arquivado-caminho-de-volta.test.ts > POST /api/v1/channels/official — reconectar é ressuscitar > ⭐ canal oficial EXCLUÍDO volta ATIVO: a linha deixa de estar arquivada
+[env] Nenhuma chave de IA configurada no ambiente (AI_GATEWAY_API_KEY, ANTHROPIC_API_KEY, OPENROUTER_API_KEY ou OPENAI_API_KEY). Isto não prova que o agente está sem credencial: cada organização pode ter uma chave cadastrada em IA › Credenciais. A falta real só é conhecida quando a resolução completa do turno não encontra chave em nenhum degrau.
+[env] OPENAI_API_KEY ausente — ela é o ÚLTIMO degrau da escada de chave da OpenAI (preparo de material do acervo e transcrição de áudio). Se alguma organização já cadastrou a chave em IA › Credenciais, os dois seguem funcionando por ela; se não cadastrou nenhuma, ambos ficam parados até que alguém cadastre — pela tela ou aqui.
+[env] IMPERSONATE_COOKIE_SECRET not set or shorter than 32 chars — impersonate flow will return 503 at runtime.
+
+···············x····································
+
+⎯⎯⎯⎯⎯⎯⎯ Failed Tests 1 ⎯⎯⎯⎯⎯⎯⎯
+
+ FAIL  |produto| tests/unit/canal-arquivado-caminho-de-volta.test.ts > POST /api/v1/channel-sessions/[id]/reconnect — canal excluído não volta pelo transporte > pareamento forçado renova a geração antes de descartar a credencial
+AssertionError: expected 502 to be 200 // Object.is equality
+
+- Expected
++ Received
+
+- 200
++ 502
+
+ ❯ tests/unit/canal-arquivado-caminho-de-volta.test.ts:634:24
+    632|       method: "POST", body: JSON.stringify({ force: true }),
+    633|     }), ctx());
+    634|     expect(res.status).toBe(200);
+       |                        ^
+    635|     expect(waha.logoutSession).toHaveBeenCalledOnce();
+    636|     expect(db.linhas[0]?.phone_number).toBe("+5531999998888");
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/1]⎯
+
+
+ Test Files  1 failed (1)
+      Tests  1 failed | 51 passed (52)
+   Start at  23:55:22
+   Duration  2.44s (transform 1.56s, setup 465ms, import 1.13s, tests 420ms, environment 305ms)
+

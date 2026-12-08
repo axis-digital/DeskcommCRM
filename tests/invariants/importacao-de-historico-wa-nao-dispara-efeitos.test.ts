@@ -95,8 +95,8 @@ beforeAll(async () => {
     );
   }
   await pool.query(
-    `insert into channel_sessions (id, organization_id, waha_session_name, status, webhook_secret_encrypted)
-     values ($1, $2, 'sessao-0900', 'WORKING', '\\x00'::bytea) on conflict (id) do nothing`,
+    `insert into channel_sessions (id, organization_id, waha_session_name, status, webhook_secret_encrypted, phone_number)
+     values ($1, $2, 'sessao-0900', 'WORKING', '\\x00'::bytea, '5531999900000') on conflict (id) do nothing`,
     [SESSAO, ORG],
   );
 });
@@ -227,7 +227,7 @@ describe("importação de histórico", () => {
 
   it("sessão de outra organização é recusada", async () => {
     await expect(importar([linha({ external_id: "x-outra" })], OUTRA_ORG)).rejects.toThrow(
-      /historico_sessao_fora_da_org/,
+      /channel_identity_invalid/,
     );
   });
 

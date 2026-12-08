@@ -163,6 +163,8 @@ export async function mandarMensagemDoCliente(
   const r = await page.request.post(`/api/v1/webhooks/waha/${webhookToken}`, {
     data: {
       event: "message",
+      // Mesma sessão `nascimento` dos outros specs: o número do aparelho é um só.
+      me: { id: "5531900000100@c.us" },
       session: sessao,
       payload: {
         id: `e2e-jev-${sufixo}-${ordem}`,

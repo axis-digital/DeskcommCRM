@@ -62,6 +62,12 @@ vi.mock("@/lib/channels/archived", () => ({
 
 vi.mock("@/lib/audit", () => ({ audit: async () => undefined }));
 
+// Estes casos medem contrato/recusa; a identidade real é exercitada em desfecho-identidade.
+vi.mock("@/lib/waha/identidade-da-sessao", async (original) => ({
+  ...(await original<Record<string, unknown>>()),
+  prepararSessaoDoEvento: async (_admin: unknown, sessao: unknown) => sessao,
+}));
+
 vi.mock("@/lib/waha/webhook-auth", () => ({
   authenticateWahaWebhook: () => autenticacao,
 }));

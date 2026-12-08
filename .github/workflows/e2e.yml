@@ -1228,6 +1228,7 @@ jobs:
       SPECS_PARTE_3: >-
         roteamento-por-canal.spec.ts
         whatsapp-pareamento-por-codigo.spec.ts
+        reconexao-preserva-historico.spec.ts
         central-avisos-destino.spec.ts
         agenda-google-sync.spec.ts
         agenda-servicos.spec.ts

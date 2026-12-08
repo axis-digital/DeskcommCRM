@@ -10,6 +10,7 @@ import { requireSupportWrite } from "@/lib/impersonate/support";
  */
 import { randomUUID } from "node:crypto";
 import type { NextRequest } from "next/server";
+import { z } from "zod";
 
 import { connectWahaChannel, ChannelConnectionError } from "@/lib/channels/connect-waha";
 import { createAdminClient } from "@/lib/supabase/admin";
@@ -20,7 +21,7 @@ import { orgAtivaDaApi, requireRole } from "@/lib/auth/require-role";
 import { resolveAuthDual, tetoDeEscritaDoToken } from "@/lib/api/auth-dual";
 import { extractBearer } from "@/lib/mcp/auth";
 import { ARCHIVED_AT, queryTolerantToMissingArchived } from "@/lib/channels/archived";
-import { PROVIDERS_DE_MENSAGEM } from "@/lib/channels/capabilities";
+import { CHANNEL_PROVIDER_WAHA, PROVIDERS_DE_MENSAGEM } from "@/lib/channels/capabilities";
 import { createChannelSchema } from "@/lib/schemas/channels";
 import { createClient } from "@/lib/supabase/server";
 import { getWahaClient } from "@/lib/waha/client";
@@ -29,12 +30,20 @@ import { barreiraDeProxyDaRota, falhaDeProxyDaConexao } from "@/lib/waha/proxy-n
 import { traduzirLimiteDoPlano } from "@/lib/cobranca/limites";
 
 export const dynamic = "force-dynamic";
+const filtroDeArquivo = z.enum(["0", "1"]).nullable();
 
 export const CHANNEL_COLUMNS =
   "id, provider, waha_session_name, display_name, phone_number, status, status_reason, last_health_check_at, last_status_change_at, daily_message_limit, is_warmup_complete, created_at, metadata";
 
 export async function GET(req: NextRequest): Promise<Response> {
   const requestId = randomUUID();
+  const archived = filtroDeArquivo.safeParse(req.nextUrl.searchParams.get("archived"));
+  if (!archived.success) {
+    return fail("validation_failed", "Informe se deseja os números arquivados.", 422, {
+      requestId,
+    });
+  }
+  const arquivados = archived.data === "1";
 
   // DOIS PORTÕES, UM CORPO (Spec 33, R3). O token `dsk_…` (escopo `mcp:read`,
   // papel membro) entra por `resolveAuthDual`; a sessão segue por
@@ -44,13 +53,23 @@ export async function GET(req: NextRequest): Promise<Response> {
     const authz = await resolveAuthDual(req, {
       requestId,
       resource: "channel_sessions",
-      role: "viewer",
+      role: arquivados ? "admin" : "viewer",
       scope: "mcp:read",
     });
     if (!authz.ok) return authz.response;
     const teto = await tetoDeEscritaDoToken(authz, "channel_sessions", requestId);
     if (teto) return teto;
-    return listarCanais(authz.supabase, authz.organizationId, requestId);
+    return listarCanais(authz.supabase, authz.organizationId, requestId, arquivados);
+  }
+
+  if (arquivados) {
+    const authz = await requireRole("admin", {
+      requestId,
+      resource: "channel_sessions",
+      allowPlatformAdmin: "leitura",
+    });
+    if (!authz.ok) return authz.response;
+    return listarCanais(await createClient(), authz.org.orgId, requestId, true);
   }
 
   const user = await loadAuthUser();
@@ -68,7 +87,31 @@ async function listarCanais(
   db: ReturnType<typeof createAdminClient>,
   organizationId: string,
   requestId: string,
+  arquivados = false,
 ): Promise<Response> {
+  if (arquivados) {
+    const { data, error } = await db
+      .from("channel_sessions")
+      .select("id, display_name, phone_number, archived_at")
+      .eq("organization_id", organizationId)
+      .eq("provider", CHANNEL_PROVIDER_WAHA)
+      .not(ARCHIVED_AT, "is", null)
+      .not("phone_number", "is", null)
+      .order("archived_at", { ascending: false });
+    if (error)
+      return fail("internal_error", "Não foi possível ler os números anteriores.", 500, {
+        requestId,
+      });
+    return ok(
+      (data ?? []).map((canal) => ({
+        id: canal.id,
+        display_name: canal.display_name,
+        phone_number: canal.phone_number,
+        archived_at: canal.archived_at,
+      })),
+      { requestId },
+    );
+  }
   const base = () =>
     db
       .from("channel_sessions")
@@ -165,6 +208,7 @@ export async function POST(req: NextRequest): Promise<Response> {
       userId: user.id,
       requestId,
       displayName: parsed.data.display_name,
+      guardarHistorico: parsed.data.guardar_historico,
       proxyAntesDoInicio: proxy.barreira,
     });
     return ok(result.channel, { requestId, status: result.replay ? 200 : 201 });

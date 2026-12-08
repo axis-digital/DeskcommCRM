@@ -28,7 +28,6 @@
  * A ordem e o corte usam `received_at`: `webhook_events_log` não tem
  * `created_at` (`supabase/baseline.sql`, `create table public.webhook_events_log`).
  */
-import { ARCHIVED_AT, queryTolerantToMissingArchived } from "@/lib/channels/archived";
 import { avisoDeEventoMorto, MENSAGEM_QUE_NAO_ENTROU } from "@/lib/event-log/aviso-de-evento-morto";
 import { logger } from "@/lib/logger";
 import type { createAdminClient } from "@/lib/supabase/admin";
@@ -82,7 +81,11 @@ async function desistir(
 }
 
 /** Um aviso aberto por organização enquanto durar — Central inundada ninguém lê. */
-async function avisarMensagemPerdida(admin: Admin, linha: LinhaArquivada, tentativas: number): Promise<void> {
+async function avisarMensagemPerdida(
+  admin: Admin,
+  linha: LinhaArquivada,
+  tentativas: number,
+): Promise<void> {
   try {
     const { data: jaAberto } = await admin
       .from("agent_inbox_items")
@@ -141,7 +144,12 @@ export async function reprocessarArquivoDeWebhooks(
   if (error) throw new Error(`query_failed: ${error.message}`);
 
   const linhas = (data ?? []) as LinhaArquivada[];
-  const r: ResultadoDoReplay = { lidas: linhas.length, processadas: 0, ainda_falhando: 0, desistidas: 0 };
+  const r: ResultadoDoReplay = {
+    lidas: linhas.length,
+    processadas: 0,
+    ainda_falhando: 0,
+    desistidas: 0,
+  };
   let falhasSeguidas = 0;
 
   for (const linha of linhas) {
@@ -169,10 +177,9 @@ export async function reprocessarArquivoDeWebhooks(
         )
         .eq("id", linha.channel_session_id ?? "")
         .eq("organization_id", linha.organization_id);
-    const { data: session, error: sessErr } = await queryTolerantToMissingArchived(
-      () => base().is(ARCHIVED_AT, null).maybeSingle(),
-      () => base().maybeSingle(),
-    );
+    // O boundary resolve aliases e recusa arquivada sem sucessora. Filtrar aqui
+    // descartaria justamente os eventos em espera no momento da restauração.
+    const { data: session, error: sessErr } = await base().maybeSingle();
     if (sessErr) {
       // A própria leitura falhou: o banco ainda não voltou. Conta e segue a regra de parada.
       falhasSeguidas += 1;
@@ -189,7 +196,13 @@ export async function reprocessarArquivoDeWebhooks(
       continue;
     }
 
-    const desfecho = await processarEventoWaha(admin, session, contrato.envelope, requestId, linha.id);
+    const desfecho = await processarEventoWaha(
+      admin,
+      session,
+      contrato.envelope,
+      requestId,
+      linha.id,
+    );
     if (desfecho === "tentar_de_novo") {
       falhasSeguidas += 1;
       const tentativas = linha.attempts + 1;
