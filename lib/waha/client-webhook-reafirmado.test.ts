@@ -36,6 +36,7 @@ import {
   CONVERSAS_IGNORADAS,
   EVENTOS_DO_WEBHOOK,
   WahaClient,
+  diagnosticarWebhookDaSessao,
   esquecerReafirmacoesDeWebhook,
   type WahaSessionWebhook,
 } from "./client";
@@ -129,6 +130,7 @@ const entradaDoCrm = (extra: Record<string, unknown> = {}) => ({
   url: URL_DO_CRM,
   events: [...EVENTOS_DO_WEBHOOK],
   hmac: { key: SEGREDO },
+  retries: { policy: "exponential", delaySeconds: 2, attempts: 15 },
   ...extra,
 });
 
@@ -201,7 +203,7 @@ describe("convergirConfigDaSessao reafirma o webhook do CRM", () => {
     });
 
     it("sem segredo, entrada sem hmac já é a correta → nenhum PUT", async () => {
-      sessao.config.webhooks = [{ url: URL_DO_CRM, events: [...EVENTOS_DO_WEBHOOK] }];
+      sessao.config.webhooks = [{ url: URL_DO_CRM, events: [...EVENTOS_DO_WEBHOOK], retries: { policy: "exponential", delaySeconds: 2, attempts: 15 } }];
       await cliente({ url: URL_DO_CRM }).convergirConfigDaSessao(NOME);
       expect(puts).toHaveLength(0);
     });
@@ -322,5 +324,46 @@ describe("o checkHealth do canal por QR chama o vigia", () => {
     expect(saude).toEqual({ reachable: true, status: "WORKING", detail: null });
     expect(puts).toHaveLength(1);
     expect(puts[0]!.config.webhooks).toEqual([entradaDoCrm()]);
+  });
+});
+
+/**
+ * Sem `retries`, o evento recusado (app em manutenção no deploy) se perde do CRM:
+ * a sessão segue WORKING e a recuperação de queda não dispara.
+ */
+describe("reenvio do webhook da sessão", () => {
+  const REENVIO = { policy: "exponential", delaySeconds: 2, attempts: 15 };
+  const entradaSemReenvio = {
+    url: URL_DO_CRM,
+    events: [...EVENTOS_DO_WEBHOOK],
+    hmac: { key: SEGREDO },
+  };
+  const diag = (entrada: Record<string, unknown>) =>
+    diagnosticarWebhookDaSessao({ webhooks: [entrada] }, COM_HMAC);
+
+  it("entrada sem retries não está conferida", () => {
+    expect(diag(entradaSemReenvio)).toMatchObject({ conferido: false, motivo: "sem_reenvio" });
+  });
+
+  it("retries escolhido pelo operador conta como conferido", () => {
+    const doOperador = { policy: "constant", delaySeconds: 5, attempts: 4 };
+    expect(diag({ ...entradaSemReenvio, retries: doOperador }).conferido).toBe(true);
+  });
+
+  it("a convergência grava o reenvio padrão numa sessão antiga", async () => {
+    sessao = {
+      name: NOME,
+      status: "WORKING",
+      engine: { engine: "NOWEB" },
+      config: { ignore: CONVERSAS_IGNORADAS, webhooks: [entradaSemReenvio, ALHEIO] },
+    };
+    puts = [];
+    esquecerReafirmacoesDeWebhook();
+    const cliente = new WahaClient(base, "k", { webhookDaSessao: COM_HMAC });
+    expect(await cliente.reafirmarWebhookSeSumiu(NOME, sessao)).toBe("recolocado");
+    expect(puts.at(-1)?.config.webhooks).toEqual([
+      { ...entradaSemReenvio, retries: REENVIO },
+      ALHEIO,
+    ]);
   });
 });

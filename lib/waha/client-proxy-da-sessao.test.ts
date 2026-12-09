@@ -95,7 +95,7 @@ describe("criação com proxy da sessão", () => {
         start: false,
         config: {
           ignore: CONVERSAS_IGNORADAS,
-          webhooks: [{ url: webhookDaSessao.url, events: [...EVENTOS_DO_WEBHOOK] }],
+          webhooks: [{ url: webhookDaSessao.url, events: [...EVENTOS_DO_WEBHOOK], retries: { policy: "exponential", delaySeconds: 2, attempts: 15 } }],
           proxy: proxyDaSessao,
         },
       },
