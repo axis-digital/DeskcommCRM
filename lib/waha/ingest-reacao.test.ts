@@ -98,6 +98,7 @@ function bancoDeMentira(preexistentes: Array<Partial<LinhaMessage>> = []): Duplo
     organization_id: "org-1",
     conversation_id: "conversa-1",
     contact_id: "contato-1",
+    channel_session_id: "sessao-1",
     external_id: null,
     ...m,
   }));
@@ -226,6 +227,9 @@ function bancoDeMentira(preexistentes: Array<Partial<LinhaMessage>> = []): Duplo
             cadeia.eq(coluna, valor);
             return encadeavel;
           },
+          lte() {
+            return encadeavel;
+          },
           then(ok: (v: unknown) => unknown) {
             const alvos = cadeia.casam();
             for (const linha of alvos) messages.splice(messages.indexOf(linha), 1);
@@ -276,6 +280,7 @@ const BOLHA_DA_IA: Partial<LinhaMessage> = {
   id: "msg-ia",
   conversation_id: "conversa-1",
   contact_id: "contato-1",
+    channel_session_id: "sessao-1",
   external_id: ALVO_BARE,
   direction: "outbound",
   body: "era o programa A ou B?",
@@ -460,6 +465,7 @@ describe("emoji vazio = reação REMOVIDA: apaga a anterior do MESMO autor (#279
     organization_id: "org-1",
     conversation_id: "conversa-1",
     contact_id: "contato-1",
+    channel_session_id: "sessao-1",
     type: "reaction",
     direction: "inbound",
     external_id: null,

@@ -248,12 +248,20 @@ export interface WahaSessionWebhook {
   hmacKey?: string;
 }
 
+/**
+ * Reenvio do que o CRM recusar. Sem ele, o evento que chega com o app fora do ar
+ * (a janela de um deploy) se perde: a sessão segue `WORKING`, e a recuperação de
+ * queda não dispara. A 15ª tentativa exponencial a partir de 2 s fica a horas.
+ */
+const REENVIO_DO_WEBHOOK = { policy: "exponential", delaySeconds: 2, attempts: 15 } as const;
+
 /** A entrada de `config.webhooks` que o CRM grava na sessão. */
 function entradaDoWebhook(wh: WahaSessionWebhook): Record<string, unknown> {
   return {
     url: wh.url,
     events: [...EVENTOS_DO_WEBHOOK],
     ...(wh.hmacKey ? { hmac: { key: wh.hmacKey } } : {}),
+    retries: { ...REENVIO_DO_WEBHOOK },
   };
 }
 
@@ -271,7 +279,7 @@ function webhooksDaConfig(
 /** Por que o webhook do CRM não está conferido — só nomes de evento, nunca o segredo. */
 export interface DiagnosticoDoWebhook {
   conferido: boolean;
-  motivo: "conferido" | "ausente" | "eventos_faltando" | "hmac_divergente";
+  motivo: "conferido" | "ausente" | "eventos_faltando" | "hmac_divergente" | "sem_reenvio";
   eventosFaltando: string[];
 }
 
@@ -300,11 +308,14 @@ export function diagnosticarWebhookDaSessao(
     const hmac =
       w.hmac && typeof w.hmac === "object" ? (w.hmac as Record<string, unknown>).key : undefined;
     const hmacOk = !wh.hmacKey || hmac === wh.hmacKey;
-    if (eventosFaltando.length === 0 && hmacOk)
+    // Qualquer `retries` serve: quem ajustou o número à mão não é sobrescrito.
+    const temReenvio = Boolean(w.retries) && typeof w.retries === "object";
+    if (eventosFaltando.length === 0 && hmacOk && temReenvio)
       return { conferido: true, motivo: "conferido", eventosFaltando: [] };
     melhor ??= {
       conferido: false,
-      motivo: eventosFaltando.length > 0 ? "eventos_faltando" : "hmac_divergente",
+      motivo:
+        eventosFaltando.length > 0 ? "eventos_faltando" : !hmacOk ? "hmac_divergente" : "sem_reenvio",
       eventosFaltando,
     };
   }
@@ -334,7 +345,8 @@ function webhooksComODoCrm(config: Record<string, unknown>, wh: WahaSessionWebho
       continue;
     }
     if (colocado) continue;
-    resultado.push({ ...(w as Record<string, unknown>), ...doCrm });
+    const atual = w as Record<string, unknown>;
+    resultado.push({ ...atual, ...doCrm, ...(atual.retries ? { retries: atual.retries } : {}) });
     colocado = true;
   }
   if (!colocado) resultado.push(doCrm);
