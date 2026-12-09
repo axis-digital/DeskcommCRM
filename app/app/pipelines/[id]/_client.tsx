@@ -6,6 +6,7 @@ import { useT } from "@/hooks/i18n/useT";
 import { useBoard } from "@/hooks/kanban/useBoard";
 import { useDensidadeDoQuadro } from "@/hooks/kanban/useDensidadeDoQuadro";
 import { useCorDaEtapaNoQuadro } from "@/hooks/kanban/useCorDaEtapaNoQuadro";
+import { CoresDosCanaisProvider } from "@/hooks/channels/useCoresDosCanais";
 
 function formatError(err: unknown, t: (texto: string) => string): string {
   if (err instanceof Error) return err.message;
@@ -282,6 +283,9 @@ export function PipelinePageClient({
   const visaoEfetiva: Visao = arquivado ? "quadro" : visao;
 
   return (
+    // #5469: a cor de cada número nasce UMA vez por tela e desce por contexto
+    // até o rótulo do canal no card — a mesma cor da Inbox para o mesmo número.
+    <CoresDosCanaisProvider>
     <div
       // O QUADRO CABE NA TELA. A página rolava com a janela: o quadro media o
       // que media a coluna mais comprida, e a barra de rolagem horizontal ficava
@@ -463,7 +467,7 @@ export function PipelinePageClient({
           {t(
             "Este funil está arquivado: o quadro abre em leitura, e nada aqui grava até você tirá-lo do arquivo em Funis.",
           )}{" "}
-          <Link href="/app/kanban" className="underline" data-testid="funil-arquivado-ir-para-funis">
+          <Link href="/app/kanban?lista=1" className="underline" data-testid="funil-arquivado-ir-para-funis">
             {t("Funis")}
           </Link>
         </p>
@@ -565,5 +569,6 @@ export function PipelinePageClient({
         />
       )}
     </div>
+    </CoresDosCanaisProvider>
   );
 }

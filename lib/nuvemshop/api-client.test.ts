@@ -179,3 +179,22 @@ describe("getProduct", () => {
     expect(new URL(String(fetchMock.mock.calls[0]![0])).pathname).toBe("/v1/123/products/77%2F..%2Fx");
   });
 });
+
+describe("corpo vazio (casos da upstream)", () => {
+  it("mantém a exclusão de webhook sem corpo de resposta como sucesso", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response(null, { status: 204 })));
+
+    await expect(cliente().deleteWebhook(42)).resolves.toBeUndefined();
+  });
+
+  it("preserva o status e a classificação de uma resposta de erro vazia", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response(null, { status: 429 })));
+
+    await expect(cliente().getStore()).rejects.toMatchObject({
+      name: "NuvemshopApiError",
+      status: 429,
+      code: "rate_limited",
+      body: "",
+    });
+  });
+});

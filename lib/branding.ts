@@ -28,8 +28,14 @@ export type Branding = {
   /** Primeira letra do nome — usada onde só cabe um caractere (sidebar recolhida). */
   initial: string;
   /**
-   * Ícone da instalação (o arquivo subido em `/admin/marca`, o mesmo da aba),
-   * desenhado no lugar da inicial quando a sidebar está recolhida. Ausente: inicial.
+   * O SÍMBOLO da marca — URL do ícone da aba que o operador subiu em
+   * `/admin/marca` (`platform_branding.favicon_path`, migration 0443). É o que
+   * cabe nos 64px da barra recolhida, onde o logotipo inteiro não cabe.
+   *
+   * Ausente ou `null` = nenhum arquivo subido (ou storage sem base), e o trilho
+   * segue com `initial`. Não é campo de `resolveBranding`: a camada de marca
+   * resolve nome/logo/cor, e o favicon é arquivo da INSTALAÇÃO, entregue à parte
+   * pelo layout raiz — mesmo caminho do `<head>`.
    */
   simboloUrl?: string | null;
 };

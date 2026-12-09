@@ -32,12 +32,16 @@
  */
 import { z } from "zod";
 import { identificadorParaUpload } from "./identificadores";
-import { enviarDataManager, consultarDataManager } from "./data-manager";
+import { enviarDataManager, consultarDataManager, telefoneDaDataManager } from "./data-manager";
 import { logger } from "@/lib/logger";
 import { configuracaoDoGoogleAds } from "./config";
 import { renovarToken } from "./token";
-import { telefoneCriptografado } from "./telefone";
-import { hashNormalizado } from "@/lib/plataformas-de-anuncio/hash";
+import {
+  IDENTIFICADORES_DO_GOOGLE,
+  montarUserIdentifiersDoGoogle,
+  normalizarEscolhidos,
+} from "@/lib/conversoes/identificadores-do-envio";
+import { telefoneDoEvento } from "./telefone";
 import { VERSAO_DA_API_DO_GOOGLE_ADS } from "./versao-da-api";
 import type {
   ConversaoOffline,
@@ -174,6 +178,47 @@ export function lerResultadoDoUpload(bruto: unknown): ResultadoDeEnvio {
   return { tipo: "ok" };
 }
 
+type GoogleDaCredencial = NonNullable<CredencialDeConversao["google"]>;
+
+/**
+ * Os `userIdentifiers` do upload legado: UMA montagem para o envio e para a
+ * conferência do mínimo da etapa (`identificadoresNoEventoGoogle`), senão as
+ * duas envelhecem em separado.
+ *
+ * - O telefone sai da régua de sempre (`telefoneDoEvento`: opt-in da
+ *   organização + E.164 + SHA-256, nunca em claro).
+ * - A ETAPA decide o resto (#5391): sem lista, o padrão é só o telefone.
+ * - Sem clique (fallback sem origem do fork), o Google casa pelo que sobrar:
+ *   o e-mail entra em hash mesmo que a etapa não o tenha escolhido, porque sem
+ *   `gclid` ele é o identificador. Com clique, o `gclid` identifica e o
+ *   e-mail só vai se a etapa o pediu.
+ */
+function identificadoresDeUsuarioDoUpload(
+  google: GoogleDaCredencial,
+  conversao: ConversaoOffline,
+): { telefone: string | null; userIdentifiers: Record<string, string>[]; semClique: boolean } {
+  const telefone = telefoneDoEvento(google.enviarTelefone, conversao.telefone);
+  const semClique = !conversao.identificadoresGoogle && !conversao.cliqueDeOrigem;
+  const escolhidosDaEtapa = normalizarEscolhidos(
+    conversao.identificadores,
+    IDENTIFICADORES_DO_GOOGLE,
+    ["ph"],
+  );
+  const escolhidos =
+    semClique && !escolhidosDaEtapa.includes("em")
+      ? [...escolhidosDaEtapa, "em"]
+      : escolhidosDaEtapa;
+  const dados =
+    semClique && !conversao.dadosDoContato?.email && conversao.emailDoContato
+      ? { ...conversao.dadosDoContato, email: conversao.emailDoContato }
+      : conversao.dadosDoContato;
+  return {
+    telefone,
+    userIdentifiers: montarUserIdentifiersDoGoogle(escolhidos, dados, telefone),
+    semClique,
+  };
+}
+
 async function enviar(
   credencial: CredencialDeConversao,
   conversao: ConversaoOffline,
@@ -204,18 +249,8 @@ async function enviar(
   }
 
   const customerId = soDigitos(google.customerId);
-  // Opt-in da organização (0436): o telefone vai criptografado, nunca em claro.
-  const telefone = google.enviarTelefone ? telefoneCriptografado(conversao.telefone) : null;
-  // Sem clique (fallback sem origem), o Google casa pelo que sobrar: e-mail e
-  // telefone em hash. Com clique, o `gclid` é o identificador e isto fica vazio.
-  const semClique = !conversao.identificadoresGoogle && !conversao.cliqueDeOrigem;
-  const emailHash =
-    semClique && conversao.emailDoContato ? hashNormalizado(conversao.emailDoContato) : null;
-  const identificadoresDeUsuario = [
-    ...(emailHash ? [{ hashedEmail: emailHash }] : []),
-    ...(telefone ? [{ hashedPhoneNumber: telefone }] : []),
-  ];
-  if (semClique && identificadoresDeUsuario.length === 0)
+  const { userIdentifiers, semClique } = identificadoresDeUsuarioDoUpload(google, conversao);
+  if (semClique && userIdentifiers.length === 0)
     return {
       tipo: "permanente",
       detalhe: "sem clique, e-mail ou telefone em hash para o Google casar a venda",
@@ -228,9 +263,7 @@ async function enviar(
               conversao.identificadoresGoogle ?? { gclid: conversao.cliqueDeOrigem },
             )
           : {}),
-        ...(identificadoresDeUsuario.length > 0
-          ? { userIdentifiers: identificadoresDeUsuario }
-          : {}),
+        ...(userIdentifiers.length > 0 ? { userIdentifiers } : {}),
         conversionAction: `customers/${customerId}/conversionActions/${google.conversionActionId}`,
         conversionDateTime: formatarDataDeConversao(conversao.ocorridoEm),
         ...(conversao.valorCentavos !== null
@@ -286,10 +319,45 @@ async function enviar(
   return classificaErro(resposta.status, corpoErro);
 }
 
+/** O nome do vocabulário para cada campo que o upload aceita como identificador. */
+const IDENTIFICADOR_NO_FIO: Record<string, string> = {
+  hashedPhoneNumber: "ph",
+  hashedEmail: "em",
+};
+
+/**
+ * Quais identificadores do vocabulário o evento leva DE FATO no Google (#5391).
+ *
+ * A resposta vem da MESMA montagem do payload de cada caminho — upload legado
+ * (`montarUserIdentifiersDoGoogle`) ou Data Manager (`telefoneDaDataManager`)
+ * —, porque a lição do CR da #5391 é que uma lista paralela envelhece calada.
+ * `gclid`/`gbraid`/`wbraid` são identificador de CLIQUE, não estão no
+ * vocabulário da etapa. Nome e endereço não saem por nenhum dos dois: a
+ * resposta honesta deles aqui é "ausente", e a etapa que os exigir pula com
+ * motivo em vez de mandar um evento sem o dado.
+ */
+export function identificadoresNoEventoGoogle(
+  credencial: CredencialDeConversao,
+  conversao: ConversaoOffline,
+): string[] {
+  const google = credencial.google;
+  if (!google) return [];
+  // A Data Manager tem montagem própria (`data-manager.ts`), que só leva o
+  // telefone: responder pelo upload legado contaria um e-mail que não sai.
+  if (google.api === "data_manager")
+    return telefoneDaDataManager(credencial, conversao) ? ["ph"] : [];
+  const { userIdentifiers: identificadores } = identificadoresDeUsuarioDoUpload(google, conversao);
+  return identificadores
+    .flatMap((identificador) => Object.keys(identificador))
+    .map((campo) => IDENTIFICADOR_NO_FIO[campo])
+    .filter((valor): valor is string => valor !== undefined);
+}
+
 export const transporteGoogle: TransporteDeConversao = {
   plataforma: "google_ads",
   enviar,
   consultar: consultarDataManager,
+  identificadoresNoEvento: identificadoresNoEventoGoogle,
 };
 
 /** Exportados para o teste vigiar as regras sem falar com a rede. */
