@@ -312,6 +312,12 @@ describe("gravarMensagemDeGrupo", () => {
     expect(nula.pedirDespachoDeIa).not.toHaveBeenCalled();
   });
 
+  it("mensagem recuperada com atraso entra no grupo sem pedir a IA", async () => {
+    const d = db(ligado({ iaResponde: true }));
+    await expect(gravarMensagemDeGrupo(d, entrada({ semRespostaDoAgente: true }))).resolves.toBe("gravada");
+    expect(d.pedirDespachoDeIa).not.toHaveBeenCalled();
+  });
+
   it("#2729: eco do celular e mensagem repetida não pedem turno, mesmo com a chave ligada", async () => {
     const eco = db(ligado({ iaResponde: true }));
     await gravarMensagemDeGrupo(eco, entrada({ direction: "outbound", remetente: null }));

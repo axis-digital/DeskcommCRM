@@ -1143,6 +1143,34 @@ export class WahaClient {
    * mídia. Devolve o JSON cru: quem valida é o chamador, com o mesmo schema do
    * webhook (`wahaPayloadSchema`).
    */
+  /** Mensagens de TODAS as conversas numa janela de tempo (epoch em segundos), sem mídia. */
+  async listarMensagensRecentes(
+    session: string,
+    p: { desde: number; ate: number; limit: number; offset: number },
+  ): Promise<unknown[]> {
+    const url = new URL(`${this.baseUrl}/api/${encodeURIComponent(session)}/chats/all/messages`);
+    url.searchParams.set("filter.timestamp.gte", String(p.desde));
+    url.searchParams.set("filter.timestamp.lte", String(p.ate));
+    url.searchParams.set("limit", String(p.limit));
+    url.searchParams.set("offset", String(p.offset));
+    url.searchParams.set("downloadMedia", "false");
+    const res = await this.fetchComTeto(url, { headers: { "X-Api-Key": this.apiKey } });
+    if (!res.ok) throw new Error(`waha_recent_messages_${res.status}`);
+    const bruto = (await res.json().catch(() => null)) as unknown;
+    if (!Array.isArray(bruto)) throw new Error("waha_recent_messages_formato");
+    return bruto;
+  }
+
+  /** Uma mensagem com a mídia baixada: o mesmo formato que chega pelo webhook. */
+  async obterMensagem(session: string, chatId: string, messageId: string): Promise<unknown> {
+    const res = await this.fetchComTeto(
+      `${this.baseUrl}/api/${encodeURIComponent(session)}/chats/${encodeURIComponent(chatId)}/messages/${encodeURIComponent(messageId)}?downloadMedia=true`,
+      { headers: { "X-Api-Key": this.apiKey } },
+    );
+    if (!res.ok) throw new Error(`waha_message_${res.status}`);
+    return (await res.json()) as unknown;
+  }
+
   async listarMensagensDoChat(
     session: string,
     chatId: string,

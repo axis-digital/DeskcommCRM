@@ -770,3 +770,42 @@ describe("mensagens do aparelho a ignorar — o aviso do sistema antigo no mesmo
     expect(gravadaDoEco?.sent_via, "o eco foi reclassificado pela lista").toBe("external_device");
   });
 });
+
+describe("mensagem recuperada com atraso pela conferência", () => {
+  const QUANDO = new Date(CELULAR_NOWEB.timestamp! * 1000).toISOString();
+  const atrasada = { atrasada: true };
+  const despachos = (rpcs: Array<{ fn: string; args: Record<string, unknown> }>) =>
+    rpcs.filter((r) => r.args.p_event_type === "ai_agent.dispatch_requested");
+
+  beforeEach(() => pausa.mockClear());
+
+  it("envio do celular: entra com a hora dela e não pausa o agente", async () => {
+    const { admin, messages, rpcs } = bancoDeMentira();
+
+    await dispatchWahaEvent(admin as never, SESSION as never, envelope(CELULAR_NOWEB), "req-1", atrasada);
+
+    expect(messages).toHaveLength(1);
+    expect(pausa).not.toHaveBeenCalled();
+    const marca = rpcs.find((r) => r.fn === "fn_mark_conversation_message");
+    expect(marca?.args.p_at).toBe(QUANDO);
+  });
+
+  it("recebida: entra no CRM sem pedir resposta ao agente", async () => {
+    const recebida: WahaPayload = { ...CELULAR_NOWEB, id: "false_5511999990000@c.us_ATRASADA1", from: "5511999990000@c.us", fromMe: false };
+    const { admin, messages, rpcs } = bancoDeMentira();
+
+    await dispatchWahaEvent(admin as never, SESSION as never, envelope(recebida), "req-1", atrasada);
+
+    expect(messages).toHaveLength(1);
+    expect(despachos(rpcs)).toHaveLength(0);
+  });
+
+  it("controle: a MESMA recebida dentro do prazo pede o agente", async () => {
+    const recebida: WahaPayload = { ...CELULAR_NOWEB, id: "false_5511999990000@c.us_NOPRAZO1", from: "5511999990000@c.us", fromMe: false };
+    const { admin, rpcs } = bancoDeMentira();
+
+    await dispatchWahaEvent(admin as never, SESSION as never, envelope(recebida), "req-1");
+
+    expect(despachos(rpcs)).toHaveLength(1);
+  });
+});

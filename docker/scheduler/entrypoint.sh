@@ -144,6 +144,10 @@ CRONS="
 # prazo da chamada (45 s, lib/channels/historico/prazo.ts) com folga para o
 # banco; tests/unit/historico-cron.test.ts recusa se os dois se aproximarem.
 * * * * *|60|api/v1/cron/historico-import
+# O QUE O WEBHOOK NÃO ENTREGOU. A rota compara o WAHA com o CRM (15 min; 24 h de
+# hora em hora e ao subir) e só grava o que falta. Para de pegar conexão nova aos
+# 90 s, por isso o -m 120.
+* * * * *|120|api/v1/cron/conferir-mensagens
 17 * * * *|60|api/v1/cron/contact-proposals-watcher
 23 * * * *|60|api/v1/cron/followup-sem-agente
 # O ANIVERSÁRIO. De hora em hora, e não uma vez ao dia, porque quem decide o
