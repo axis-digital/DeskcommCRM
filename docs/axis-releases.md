@@ -372,7 +372,8 @@ O caminho do compose anterior no script foi corrigido para a pasta `main1209` an
   Baseline aplicado, contagens centrais preservadas, quatro verificações de integridade em zero e três triggers presentes.
 - Saúde pública: versão `1.143.0`, Supabase/Redis/WAHA `ok`; `/` 200 e `/app` 307.
   Login provado por Chromium em 1440 e 400 px: botão Entrar visível, sem erro de página, HTTP ≥400 ou overflow.
-  Evidência: `login-1440.png`, `login-400.png` e `smoke.json` na pasta do deploy.
+  Capturas versionadas: `evidence/deploy-conferencia-20261210/login-desktop.png` e
+  `evidence/deploy-conferencia-20261210/login-celular.png`. Resultado bruto `smoke.json` na pasta operacional do deploy.
 - O checkout limpo `/root/worktrees/deskcomm-agente-main` foi alinhado ao SHA implantado.
 
 **Pendência identificada na primeira rodada:** a nova conferência automática retorna `PGRST201`:
