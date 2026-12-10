@@ -28,6 +28,7 @@ import { mkdirSync } from "node:fs";
 import * as path from "node:path";
 import { createClient } from "@supabase/supabase-js";
 import { test, expect, type Page } from "./helpers/test";
+import { abrirAbaDoBloco } from "./helpers/abas-do-contato";
 import { carregarEnvLocal, credenciaisSupabaseDeTeste } from "../../scripts/lib/env-de-teste";
 
 const PORTA_DO_RECEPTOR = 3994;
@@ -387,6 +388,8 @@ test("conectar a loja: sincronizar agora traz os pedidos para a integração e p
 
   // ── 5. O painel do contato mostra o pedido ───────────────────────────────
   await page.goto(`/app/inbox/${f.conversation}`);
+  // O painel do contato tem quatro abas (#5472): os pedidos não estão na que abre.
+  await abrirAbaDoBloco(page, "pedidos");
   const painel = page.locator("section", { has: page.getByRole("heading", { name: "Pedidos recentes" }) });
   await expect(painel.getByText("#1001")).toBeVisible({ timeout: ESPERA });
   await expect(painel).toContainText(/R\$\s150,90/);
