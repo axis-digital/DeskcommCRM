@@ -39,6 +39,8 @@ export interface EntradaDeGrupo {
   mediaMime: string | null;
   sentAt: string;
   remetente: RemetenteDeGrupo | null;
+  /** Mensagem recuperada com atraso: entra no grupo sem a IA responder. */
+  semRespostaDoAgente?: boolean;
   /**
    * #3566 — quem foi MENCIONADO, lido do payload pelo MESMO leitor de JID do
    * remetente. Chega com `name: null` (o payload não traz nome por menção) e o
@@ -244,7 +246,7 @@ export async function gravarMensagemDeGrupo(
   // Daqui para baixo nada mais acontece: este pedido é o ÚNICO efeito novo do
   // grupo liberado, e ele não substitui o `message.group_received` — nenhum
   // outro consumidor passa a enxergar mensagem de grupo.
-  if (e.direction === "inbound" && grupoLiberaIa(grupo.iaResponde) && resultado.messageId) {
+  if (e.direction === "inbound" && grupoLiberaIa(grupo.iaResponde) && resultado.messageId && !e.semRespostaDoAgente) {
     await db.pedirDespachoDeIa({
       organizationId: e.organizationId,
       conversationId,

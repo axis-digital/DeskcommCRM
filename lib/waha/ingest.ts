@@ -879,6 +879,7 @@ async function ingerirMensagemDeGrupo(
   p: WahaPayload,
   groupChatId: string,
   direction: "inbound" | "outbound",
+  opcoes: OpcoesDeEntrada = {},
 ): Promise<void> {
   if (!p.id) return;
   const now = new Date().toISOString();
@@ -898,6 +899,7 @@ async function ingerirMensagemDeGrupo(
       nomeDoArquivo: mediaFilenameOf(p),
       temMidia: p.hasMedia === true,
       sentAt: dataDoTimestamp(p.timestamp, now),
+      semRespostaDoAgente: opcoes.atrasada,
       // `fromMe`: quem escreveu é o dono do número — o `pushName` é o da loja.
       remetente: direction === "inbound" ? remetenteDoGrupo(p) : null,
       // #3566 — quem foi mencionado vai junto, nas duas direções: a lista está
@@ -1211,11 +1213,21 @@ export function externalIdDeSaida(p: WahaPayload): string | null {
   return p.id ? bareWaMessageId(p.id) : null;
 }
 
+/**
+ * `atrasada`: mensagem que a conferência (`lib/channels/conferencia/`) achou no
+ * WAHA depois do prazo. Ela entra no CRM, mas é HISTÓRIA: não pede resposta ao
+ * agente, não pausa a IA, não executa comando e não passa à frente das novas.
+ */
+export interface OpcoesDeEntrada {
+  atrasada?: boolean;
+}
+
 async function handleInbound(
   admin: Admin,
   session: Session,
   p: WahaPayload,
   requestId: string,
+  opcoes: OpcoesDeEntrada = {},
 ): Promise<void> {
   // Reação não é mensagem: o ramo `message.reaction` do roteador grava a linha
   // LIGADA ao alvo (#2797). Ver `ehReacao` — sem este corte o `message.any`
@@ -1227,7 +1239,7 @@ async function handleInbound(
     // Grupo só entra se estiver LIGADO em Conexões › Grupos; o resto é descartado,
     // como antes. Nada de contato por participante, pós-entrada, lead, opt-out ou
     // pipeline de IA: ver `ingerirMensagemDeGrupo` e lib/grupos/ingest.ts.
-    await ingerirMensagemDeGrupo(admin, session, p, chatId, "inbound");
+    await ingerirMensagemDeGrupo(admin, session, p, chatId, "inbound", opcoes);
     return;
   }
   if (!p.id) return;
@@ -1480,6 +1492,7 @@ async function handleInbound(
     nomeDoContato: notifyNameOf(p),
     requestId,
     origem: "waha_webhook",
+    semRespostaDoAgente: opcoes.atrasada,
   });
 
   // ── POR QUE NÃO SE EMITE `message.received` AQUI ────────────────────────────
@@ -1674,6 +1687,7 @@ async function handleOutboundFromUserPhone(
   session: Session,
   p: WahaPayload,
   requestId: string,
+  opcoes: OpcoesDeEntrada = {},
 ): Promise<void> {
   // Idem `handleInbound`: o eco de uma reação que o OPERADOR tirou pelo celular
   // também chega por `message.any` com `fromMe`, e a linha certa é a do ramo
@@ -1809,7 +1823,7 @@ async function handleOutboundFromUserPhone(
   // silêncio da IA, nunca o INSERT — "quem reaproveitar esta condição para pular
   // o INSERT reabre o #108" (ver o bloco no fim desta função).
   if (grupo) {
-    await ingerirMensagemDeGrupo(admin, session, p, grupo, "outbound");
+    await ingerirMensagemDeGrupo(admin, session, p, grupo, "outbound", opcoes);
     return;
   }
 
@@ -1996,7 +2010,7 @@ async function handleOutboundFromUserPhone(
   let comandoAplicado: typeof comando = null;
   const ecoEstado = { institucional: false };
   const ehEco = await ehEcoDeEnvioNosso(admin, session.organization_id, conversationId, p, ecoEstado, insertedOutbound?.id);
-  if (!ehEco) {
+  if (!ehEco && !opcoes.atrasada) {
     let revogar = true;
     // C-076: o interruptor é do agente que atende ESTA conversa
     // (`ai_agents.config.aceita_comandos_celular`, ligado na tela). FAIL-CLOSED:
@@ -2064,7 +2078,8 @@ async function handleOutboundFromUserPhone(
   // espera de saldo lê como "já respondida". O aviso não respondeu ninguém. Ele fica no
   // histórico da conversa; a prévia segue sendo a da última mensagem de verdade.
   if (!aparelhoIgnorado && !(ehEco && ecoEstado.institucional)) {
-    await markConversation(admin, session.organization_id, conversationId, "outbound", previewFromMessage(p), now);
+    const quando = opcoes.atrasada ? dataDoTimestamp(p.timestamp, now) : now;
+    await markConversation(admin, session.organization_id, conversationId, "outbound", previewFromMessage(p), quando);
   }
 
   // ── A CONVERSA QUE COMEÇA PELO CELULAR NASCE NO FUNIL (#2448) ────────────
@@ -2738,6 +2753,7 @@ export async function dispatchWahaEvent(
   session: SessionStatusRow,
   envelope: WahaEnvelope,
   requestId: string,
+  opcoes: OpcoesDeEntrada = {},
 ): Promise<void> {
   const eventType = envelope.event ?? "unknown";
   const payload: WahaPayload = envelope.payload ?? {};
@@ -2757,9 +2773,9 @@ export async function dispatchWahaEvent(
     const chatDaConversa = payload.fromMe ? payload.to : payload.from;
     const vez = naFilaDaConversa(chaveDaConversa(session, chatDaConversa), async () => {
       if (payload.fromMe) {
-        await handleOutboundFromUserPhone(admin, session, payload, requestId);
+        await handleOutboundFromUserPhone(admin, session, payload, requestId, opcoes);
       } else {
-        await handleInbound(admin, session, payload, requestId);
+        await handleInbound(admin, session, payload, requestId, opcoes);
       }
     });
     await vez;

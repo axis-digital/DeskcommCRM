@@ -133,6 +133,8 @@ export interface EntradaDeMensagem {
   nomeDoContato: string | null;
   /** Correlaciona a linha de auditoria com a request que a originou. */
   requestId?: string;
+  /** Mensagem recuperada com atraso: entra no CRM sem o agente responder. */
+  semRespostaDoAgente?: boolean;
   /**
    * Rótulo da origem, só para `metadata` e log.
    *
@@ -256,7 +258,7 @@ export async function aplicarEfeitosPosEntrada(
   // UMA VOZ: a resposta do cliente avança o follow-up DESTE contato antes de o
   // turno do agente ser pedido.
   await acelerarFollowupDoInbound(admin, sinal);
-  await pedirDespachoDoAgente(admin, entrada);
+  if (!entrada.semRespostaDoAgente) await pedirDespachoDoAgente(admin, entrada);
   // O dreno do event_log vem DEPOIS do despacho: nenhum handler dele decide se
   // o agente fala (o "cliente voltou" é previsto por `deveCederTurnoAoRetorno`
   // nas duas ordens), e cada evento drenado aqui atrasava o pedido do turno.
