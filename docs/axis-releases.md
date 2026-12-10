@@ -358,3 +358,28 @@ exercitada.
 
 Comandos para re-medir: `gh api repos/axis-digital/DeskcommCRM/releases/latest` (404 = sem Release) e, no banco,
 `select latest_version, compare_failed, off_release, agent_last_seen_at from public.system_version`.
+
+## Produção `2443e97a68` — upstream v1.143.0 e conferência de mensagens (2026-12-10)
+
+Deploy autorizado pelo dono e executado a partir de
+`/root/orca/deployments/deskcomm-main1210-2443e97a68/deploy.sh`. CI, E2E, perf e publicação das
+imagens desse SHA estavam verdes; ensaio anterior `REHEARSAL_OK`; preflight revalidado.
+O caminho do compose anterior no script foi corrigido para a pasta `main1209` antes de iniciar.
+
+- Manutenção: **20:52:24–20:54:24 UTC** (17:52:24–17:54:24 em Fortaleza), 120 segundos; `DEPLOY_OK`.
+- App, worker e scheduler: revision `2443e97a687387369627ba82f566cc45820583b4`, todos `healthy`, sem reinícios.
+- Backup fresco: `/root/backups/deskcomm/main1210-2443e97a68/predeploy-final.dump` (432 MiB).
+  Baseline aplicado, contagens centrais preservadas, quatro verificações de integridade em zero e três triggers presentes.
+- Saúde pública: versão `1.143.0`, Supabase/Redis/WAHA `ok`; `/` 200 e `/app` 307.
+  Login provado por Chromium em 1440 e 400 px: botão Entrar visível, sem erro de página, HTTP ≥400 ou overflow.
+  Capturas versionadas: `evidence/deploy-conferencia-20261210/login-desktop.png` e
+  `evidence/deploy-conferencia-20261210/login-celular.png`. Resultado bruto `smoke.json` na pasta operacional do deploy.
+- O checkout limpo `/root/worktrees/deskcomm-agente-main` foi alinhado ao SHA implantado.
+
+**Pendência identificada na primeira rodada:** a nova conferência automática retorna `PGRST201`:
+o PostgREST considera `organizations(status)` ambíguo na consulta de `channel_sessions`.
+A operação permanece saudável, mas essa rotina ainda não recupera mensagens.
+A consulta `organizations:organization_id(status)` foi provada por leitura com `limit=0` (HTTP 200,
+contra HTTP 300 da consulta anterior), sem recuperar conteúdo de mensagens.
+Hotfix preparado localmente em `fix/conferencia-relacao-organizacao`; publicar, mesclar e promover
+são os próximos passos. Não há alteração de schema nesse hotfix.
