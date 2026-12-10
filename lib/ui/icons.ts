@@ -20,6 +20,7 @@ import {
   Bell as BellLucide,
   BellOff as BellOffLucide,
   BookOpen as BookOpenLucide,
+  BookUser as BookUserLucide,
   Bot as BotLucide,
   Brain as BrainLucide,
   Building2 as Building2Lucide,
@@ -331,6 +332,8 @@ export const Signpost = /* @__PURE__ */ axisIcon(SignpostLucide, "Signpost");
 export const ArrowCircleUp = /* @__PURE__ */ axisIcon(CircleArrowUpLucide, "ArrowCircleUp");
 export const Funnel = /* @__PURE__ */ axisIcon(FunnelLucide, "Funnel");
 export const BookOpen = /* @__PURE__ */ axisIcon(BookOpenLucide, "BookOpen");
+// contato que sai do CRM para a agenda do celular (#5011)
+export const AddressBook = /* @__PURE__ */ axisIcon(BookUserLucide, "AddressBook");
 export const Key = /* @__PURE__ */ axisIcon(KeyRoundLucide, "Key");
 export const UserCircle = /* @__PURE__ */ axisIcon(CircleUserRoundLucide, "UserCircle");
 export const ClockCounterClockwise = /* @__PURE__ */ axisIcon(

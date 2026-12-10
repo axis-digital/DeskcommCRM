@@ -15,6 +15,19 @@ import { nomeOriginalDoDocumento } from "./media-utils";
 import { StickerMedia } from "./StickerMedia";
 import { VideoMedia } from "./VideoMedia";
 
+/**
+ * Quanto tempo o balão sustenta o "Transcrevendo…" de um áudio ainda sem
+ * status. Null não garante que a derivação vá acontecer: ela é pedida pela
+ * ingestão do canal e pelo envio do áudio gravado na Inbox (#5585), e o pedido
+ * pode não sair (pula grupo, falha de rede) — o recebido em grupo e o antigo
+ * ficam null para sempre. O áudio da equipe em grupo já nasce `skipped`, e não
+ * passa por aqui. Passado o teto, o aviso some mesmo sem texto.
+ *
+ * NÃO é o teto do drain (120s): aquele mede quanto o CLIENTE espera a resposta,
+ * este quanto o aviso continua verdadeiro. Medição do drain.ts: conclusão de
+ * transcrição p50/p90 = 14s/407s; 10 min cobre o p90 com folga, e a cauda
+ * longa (p99 2538s) é retry após falha, não transcrição em andamento.
+ */
 const TETO_AVISO_TRANSCREVENDO_MS = 10 * 60_000;
 type Resultado = { status: string; text?: string | null; message?: string | null };
 
@@ -156,6 +169,18 @@ function TranscricaoDoAudio({ message, agora }: { message: Message; agora: numbe
       </button>
     </>
   );
+}
+
+/**
+ * O texto que o balão mostra como "Transcrição" do áudio, ou null. O
+ * MessageBubble usa a mesma régua para não repetir o `body` embaixo (#5302).
+ */
+export function transcricaoDoAudio(message: Message): string | null {
+  const transcricao = message.media_derived_text?.trim();
+  return message.type === "audio" && message.media_derived_status === "ready" &&
+    transcricao && transcricao !== MARCADOR_NAO_LIDA
+    ? transcricao
+    : null;
 }
 
 /**

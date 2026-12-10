@@ -9,6 +9,7 @@ import {
   podeRenomearSessaoDoWaha,
 } from "@/lib/channels/nome-da-sessao";
 import { lerGuardarHistorico } from "@/lib/channels/acervo-do-historico";
+import { resolverProxyDaConexao, semProxyNoMetadata } from "@/lib/channels/proxy-de-saida";
 import type { WahaClient } from "@/lib/waha/client";
 import { ErroDeProxy, STATUS_HTTP_DO_PROXY } from "@/lib/waha/proxy-antes-do-inicio";
 import { WahaSessionError } from "@/lib/waha/client";
@@ -109,7 +110,13 @@ export async function connectWahaChannel(
   const channel = receipt.channel;
   if (!channel || channel.organization_id !== input.organizationId)
     throw new ChannelConnectionError("connection_reservation_missing", 410);
-  if (receipt.replay) return { channel, replay: true };
+  // A senha do proxy (#4916) é write-only: nem o replay nem a resposta da
+  // criação podem devolver o `metadata` com ela.
+  if (receipt.replay)
+    return {
+      channel: { ...channel, metadata: semProxyNoMetadata(channel.metadata) ?? undefined },
+      replay: true,
+    };
   if (!receipt.lease_token) throw new ChannelConnectionError("connection_lease_lost", 409);
   let created = false;
   async function finish(status: string, reason?: string) {
@@ -166,13 +173,27 @@ export async function connectWahaChannel(
         throw new ChannelConnectionError("connection_checkpoint_failed", 503);
       channel.metadata = metadata;
     }
+    // O proxy de saída (#4916) é resolvido UMA vez, pela régua única: o do
+    // número, senão o padrão da empresa, senão nenhum. `undefined` = instalação
+    // sem proxy, e aí a chamada continua sendo a de sempre (sem segundo
+    // argumento), byte a byte como era antes do recurso. `null` = um proxy do
+    // CRM foi removido: a sessão existente o perde na convergência.
+    // Resolvido ANTES de parar a sessão: um proxy recusado falha a conexão sem
+    // derrubar o que estava no ar. Depois da política de histórico: lê o
+    // `metadata` já atualizado.
+    const proxy = await resolverProxyDaConexao(serviceDb, input.organizationId, channel.metadata);
     if (input.restart) await waha.stopSession(channel.waha_session_name);
+    const guardarHistorico = lerGuardarHistorico(channel.metadata);
+    const opcoes = {
+      ...(guardarHistorico ? { guardarHistorico: true } : {}),
+      ...(proxy !== undefined ? { proxy } : {}),
+    };
     // A opção por conexão decide o corpo da criação (desligada por padrão —
     // decisão do mantenedor na #999). Com ela DESLIGADA a chamada continua
     // sendo a de sempre, sem segundo argumento: o rastro não muda para quem
-    // não ligou nada.
-    const creation = lerGuardarHistorico(channel.metadata)
-      ? await waha.createSession(channel.waha_session_name, { guardarHistorico: true })
+    // não ligou nada — e o mesmo vale para quem não configurou proxy.
+    const creation = Object.keys(opcoes).length
+      ? await waha.createSession(channel.waha_session_name, opcoes)
       : await waha.createSession(channel.waha_session_name);
     created = creation.created;
     if (created) await finish("remote_created");
@@ -215,7 +236,10 @@ export async function connectWahaChannel(
       requestId: input.requestId,
       metadata: { provider: "waha", origin: input.onboarding ? "onboarding" : "connections" },
     });
-    return { channel: persisted, replay: false };
+    return {
+      channel: { ...persisted, metadata: semProxyNoMetadata(persisted.metadata) ?? undefined },
+      replay: false,
+    };
   } catch (cause) {
     // Barreira de proxy com código seguro: o operador precisa de um próximo passo
     // específico (sem proxy livre, conflito, aguardar...), não do reparo genérico.

@@ -57,7 +57,7 @@ import {
 } from "@/lib/plataformas-de-anuncio/google/config";
 import { lerEstadoDaConexaoGa4 } from "@/lib/plataformas-de-anuncio/ga4/credencial";
 import { lerEstadoDaConexaoGoogle } from "@/lib/plataformas-de-anuncio/google/estado-da-conexao";
-import { listarContasDeRelatorio } from "@/lib/plataformas-de-anuncio/google/contas-de-relatorio";
+import { listarContasDeConversao } from "@/lib/plataformas-de-anuncio/google/contas-de-conversao";
 import { lerEstadoDaCaptura } from "@/lib/plataformas-de-anuncio/landing-config";
 import { createAdminClient } from "@/lib/supabase/admin";
 
@@ -67,6 +67,8 @@ import { HistoricoDeEnvios } from "./_historico";
 import { HistoricoDeCliques } from "./_historicoCliques";
 import { lerHistoricoDeCliques } from "@/lib/conversoes/historico-de-cliques";
 import { DiagnosticoGoogle } from "./_diagnostico";
+import { RaioXDeRastreamento } from "./_raioX";
+import { lerRaioXDeRastreamento } from "@/lib/conversoes/raio-x-rastreamento";
 import {
   lerDiagnosticoGoogle,
   lerFiltros,
@@ -184,9 +186,10 @@ export default async function ConversoesPage({
     // Conexão GA4 desligada ou sem Measurement ID não entra no script do site.
     lerEstadoDaConexaoGa4(admin, activeOrg.orgId).catch(() => null),
     listarRegrasGa4(admin, activeOrg.orgId).catch(() => null),
-    // Só metadados para sugerir nomes/IDs: a autorização de envio é validada separadamente.
+    // A MESMA autorização que o envio usa (#5359): a lista da tela e a
+    // validação da gravação leem daqui, nunca das contas de relatório.
     aba === "configuracao"
-      ? listarContasDeRelatorio(admin, activeOrg.orgId).catch(() => null)
+      ? listarContasDeConversao(admin, activeOrg.orgId).catch(() => null)
       : null,
     aba === "configuracao" || aba === "diagnostico"
       ? listarDestinosVendaGoogle(admin, activeOrg.orgId).catch(() => null)
@@ -289,6 +292,12 @@ export default async function ConversoesPage({
           temAcaoDeVenda: Boolean(estadoGoogle.conversionActionId) ||
             Boolean(destinosVendaGoogle?.some((d) => d.enabled)),
           etapasAbertas: etapasAbertas.length,
+        }).catch(() => null)
+      : null;
+  const raioX =
+    aba === "diagnostico"
+      ? await lerRaioXDeRastreamento(admin, activeOrg.orgId, {
+          exigirGoogleCustomerId: Boolean(destinosVendaGoogle?.some((d) => d.enabled)),
         }).catch(() => null)
       : null;
 
@@ -397,13 +406,22 @@ export default async function ConversoesPage({
           </p>
         )
       ) : aba === "diagnostico" ? (
-        diagnostico ? (
-          <DiagnosticoGoogle itens={diagnostico} idioma={idioma} />
-        ) : (
-          <p className="rounded-md border p-4 text-sm">
-            {t("Não consegui ler o diagnóstico agora. Atualize a página em instantes.")}
-          </p>
-        )
+        <div className="flex flex-col gap-8">
+          {raioX ? (
+            <RaioXDeRastreamento resumo={raioX} idioma={idioma} />
+          ) : (
+            <p className="rounded-md border p-4 text-sm">
+              {t("Não consegui ler o raio-x de rastreamento agora. Atualize a página em instantes.")}
+            </p>
+          )}
+          {diagnostico ? (
+            <DiagnosticoGoogle itens={diagnostico} idioma={idioma} />
+          ) : (
+            <p className="rounded-md border p-4 text-sm">
+              {t("Não consegui ler o diagnóstico agora. Atualize a página em instantes.")}
+            </p>
+          )}
+        </div>
       ) : (
         <>
           {erroDoGoogle && (

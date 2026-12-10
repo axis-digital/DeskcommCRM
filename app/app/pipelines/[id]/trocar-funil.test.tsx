@@ -34,6 +34,13 @@ globalThis.ResizeObserver = class {
  */
 
 const push = vi.fn();
+// #5469: a página do funil abre o `CoresDosCanaisProvider`, que lê a lista de
+// números por react-query. Este teste não monta QueryClient nem mede a cor do
+// número: o provider vira passagem, e o rótulo do canal some do card.
+vi.mock("@/hooks/channels/useCoresDosCanais", () => ({
+  CoresDosCanaisProvider: ({ children }: { children?: unknown }) => children,
+  useCoresDosCanais: () => null,
+}));
 vi.mock("next/navigation", () => ({
   useRouter: () => ({ replace: vi.fn(), push }),
   usePathname: () => "/app/pipelines/p-1",
@@ -342,5 +349,43 @@ describe("a terceira aba do funil (Lista)", () => {
 
     await userEvent.click(screen.getByTestId("visao-quadro"));
     expect(screen.queryByTestId("lista-do-funil")).toBeNull();
+  });
+});
+
+/**
+ * A SAÍDA DO QUADRO PARA A LISTA (fork; base: #5769).
+ *
+ * Na upstream o link "Todos os funis" é condicional: só com um funil vivo e para
+ * agent+, e leva a `/app/kanban?lista=1`. No fork `/app/kanban` sempre abre um
+ * quadro e a lista mora em `/app/kanban/funis`, então o link do cabeçalho fica
+ * SEMPRE visível — qualquer papel, um funil ou vários — e aponta direto para lá.
+ * (`?lista=1` continua valendo como ponte em `/app/kanban`, coberta em
+ * `app/app/kanban/page.test.tsx`.)
+ */
+describe("porta para a lista de funis (fork)", () => {
+  const casos: Array<{ nome: string; role: "admin" | "agent" | "viewer"; funis: typeof FUNIS }> = [
+    { nome: "um funil só, admin", role: "admin", funis: [{ id: "p-1", name: "Vendas", is_default: true }] },
+    { nome: "um funil só, agent", role: "agent", funis: [{ id: "p-1", name: "Vendas", is_default: true }] },
+    { nome: "um funil só, viewer", role: "viewer", funis: [{ id: "p-1", name: "Vendas", is_default: true }] },
+    { nome: "vários funis, admin", role: "admin", funis: FUNIS },
+    { nome: "vários funis, viewer", role: "viewer", funis: FUNIS },
+  ];
+
+  it.each(casos)("$nome: o link Todos os funis está visível e leva à lista", ({ role, funis }) => {
+    render(
+      <PipelinePageClient
+        pipelineId="p-1"
+        initialName="Vendas"
+        role={role}
+        funis={funis}
+        funilInicial={FUNIL_LEVE}
+        etapasIniciais={ETAPAS}
+      />,
+    );
+
+    const links = screen.getAllByRole("link", { name: "Todos os funis" });
+    // Um só: a condição da upstream foi descartada, não somada à do fork.
+    expect(links).toHaveLength(1);
+    expect(links[0]?.getAttribute("href")).toBe("/app/kanban/funis");
   });
 });
