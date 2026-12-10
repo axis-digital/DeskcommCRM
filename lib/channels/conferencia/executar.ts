@@ -66,7 +66,9 @@ export function depsDaSessao(admin: Admin, waha: WahaClient, sessao: Sessao): De
         .eq("channel_session_id", sessao.id)
         .eq("enabled", true);
       if (error) throw new Error(`channel_session_groups: ${error.message}`);
-      return new Set(((data ?? []) as Array<{ group_chat_id: string }>).map((g) => g.group_chat_id));
+      return new Set(
+        ((data ?? []) as Array<{ group_chat_id: string }>).map((g) => g.group_chat_id),
+      );
     },
     processar: (payload, atrasada) =>
       processarEventoWaha(
@@ -84,14 +86,21 @@ export async function conferirTodasAsSessoes(
   admin: Admin,
   opcoes: { janelaMs: number; prazoMs: number },
 ): Promise<Rodada> {
-  const rodada: Rodada = { conexoes: 0, conexoesComErro: 0, puladas: 0, lidas: 0, recuperadas: [], falhas: 0 };
+  const rodada: Rodada = {
+    conexoes: 0,
+    conexoesComErro: 0,
+    puladas: 0,
+    lidas: 0,
+    recuperadas: [],
+    falhas: 0,
+  };
   const waha = getWahaClient();
   if (!waha) return rodada;
   const db = admin as unknown as SupabaseClient;
   const { data, error } = await db
     .from("channel_sessions")
     .select(
-      "id, organization_id, waha_session_name, webhook_secret_encrypted, status, is_warmup_complete, warmup_started_at, organizations(status)",
+      "id, organization_id, waha_session_name, webhook_secret_encrypted, status, is_warmup_complete, warmup_started_at, organizations:organization_id(status)",
     )
     .eq("provider", CHANNEL_PROVIDER_WAHA)
     .eq("status", "WORKING")
