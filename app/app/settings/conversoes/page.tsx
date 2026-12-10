@@ -289,7 +289,8 @@ export default async function ConversoesPage({
           habilitada: estadoGoogle.habilitada,
           temRefreshToken: estadoGoogle.temRefreshToken,
           customerId: estadoGoogle.customerId,
-          temAcaoDeVenda: Boolean(estadoGoogle.conversionActionId) ||
+          temAcaoDeVenda:
+            Boolean(estadoGoogle.conversionActionId) ||
             Boolean(destinosVendaGoogle?.some((d) => d.enabled)),
           etapasAbertas: etapasAbertas.length,
         }).catch(() => null)
@@ -411,7 +412,9 @@ export default async function ConversoesPage({
             <RaioXDeRastreamento resumo={raioX} idioma={idioma} />
           ) : (
             <p className="rounded-md border p-4 text-sm">
-              {t("Não consegui ler o raio-x de rastreamento agora. Atualize a página em instantes.")}
+              {t(
+                "Não consegui ler o raio-x de rastreamento agora. Atualize a página em instantes.",
+              )}
             </p>
           )}
           {diagnostico ? (
@@ -538,6 +541,15 @@ export default async function ConversoesPage({
               contaPadraoId={estadoGoogle.customerId}
               contaPadraoMcc={estadoGoogle.loginCustomerId}
               contasSugeridas={contasGoogleSugeridas?.ok ? contasGoogleSugeridas.contas : []}
+              autorizacaoDeEnvio={
+                estadoGoogle.temRefreshToken
+                  ? {
+                      customerId: estadoGoogle.customerId,
+                      loginCustomerId: estadoGoogle.loginCustomerId,
+                    }
+                  : null
+              }
+              listaIndisponivel={contasGoogleSugeridas !== null && !contasGoogleSugeridas.ok}
               podeCriarAcao={googleAdsEstaConfigurado("google_ads") && estadoGoogle.temRefreshToken}
             />
           )}
