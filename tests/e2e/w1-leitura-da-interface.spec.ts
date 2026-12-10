@@ -56,6 +56,8 @@ async function estiloDoItemAtivo(page: Page) {
 
 for (const tema of ["light", "dark"] as const) {
   test(`Sidebar: item ativo com um sinal só, tema ${tema}`, async ({ page }, testInfo) => {
+    // O MFA pode esperar uma janela inteira de 30 s antes das verificações da tela.
+    test.setTimeout(60_000);
     creds = await loginComoAdmin(page, creds);
     await page.goto("/app/contacts");
     await usarTema(page, tema);
