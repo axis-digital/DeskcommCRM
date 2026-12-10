@@ -1890,6 +1890,7 @@ async function handleOutboundFromUserPhone(
     !(await ehEcoDeEnvioNosso(admin, session.organization_id, conversationId, p, { institucional: false }));
 
   const now = new Date().toISOString();
+  const horaDaMensagem = dataDoTimestamp(p.timestamp, now);
   const nomeDoArquivo = mediaFilenameOf(p);
   const { data: insertedOutbound, error: insertErr } = await admin
     .from("messages")
@@ -1907,7 +1908,7 @@ async function handleOutboundFromUserPhone(
       media_url: mediaUrlOf(p),
       media_mime: mediaMimeOf(p),
       sent_via: aparelhoIgnorado ? "automation" : "external_device",
-      sent_at: dataDoTimestamp(p.timestamp, now),
+      sent_at: horaDaMensagem,
       reply_to_message_id: citadaId,
       metadata: {
         raw_type: p.type,
@@ -2010,7 +2011,8 @@ async function handleOutboundFromUserPhone(
   let comandoAplicado: typeof comando = null;
   const ecoEstado = { institucional: false };
   const ehEco = await ehEcoDeEnvioNosso(admin, session.organization_id, conversationId, p, ecoEstado, insertedOutbound?.id);
-  if (!ehEco && !opcoes.atrasada) {
+  if (opcoes.atrasada) comandoAplicado = null;
+  else if (!ehEco) {
     let revogar = true;
     // C-076: o interruptor é do agente que atende ESTA conversa
     // (`ai_agents.config.aceita_comandos_celular`, ligado na tela). FAIL-CLOSED:
@@ -2078,7 +2080,7 @@ async function handleOutboundFromUserPhone(
   // espera de saldo lê como "já respondida". O aviso não respondeu ninguém. Ele fica no
   // histórico da conversa; a prévia segue sendo a da última mensagem de verdade.
   if (!aparelhoIgnorado && !(ehEco && ecoEstado.institucional)) {
-    const quando = opcoes.atrasada ? dataDoTimestamp(p.timestamp, now) : now;
+    const quando = opcoes.atrasada ? horaDaMensagem : now;
     await markConversation(admin, session.organization_id, conversationId, "outbound", previewFromMessage(p), quando);
   }
 

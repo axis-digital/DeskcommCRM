@@ -15,8 +15,8 @@ retries, ou o WAHA não entrega, a mensagem nunca chega ao CRM. A recuperação 
   1. `GET /api/{s}/chats/all/messages` com `filter.timestamp.gte/lte`, `limit/offset`,
      `downloadMedia=false` (método novo no `WahaClient`).
   2. Descarta: status/canais, reações, mensagem com menos de 30 s (webhook em voo).
-  3. Calcula o `external_id` com `externalIdDeEntrada`/`externalIdDeSaida` e consulta
-     em lote o que já existe (filtrando `organization_id`).
+  3. Lê os `external_id` da conexão na janela (filtrando `organization_id`) e compara
+     só o código único (3º segmento): o formato do chat varia entre `@c.us` e `@lid`.
   4. Só para o que falta: busca a mensagem com `downloadMedia=true` (senão a mídia se
      perde) e entrega a `dispatchWahaEvent` como evento `message.any`.
 - Mesmo pipeline do webhook: dedup por 23505, fila por conversa, grupos só os ligados.

@@ -69,10 +69,12 @@ export async function processarEventoWaha(
   envelope: WahaEnvelope,
   requestId: string,
   logId: string | null,
+  opcoes?: Parameters<typeof dispatchWahaEvent>[4],
 ): Promise<DesfechoDoEvento> {
   try {
     const canonica = await prepararSessaoDoEvento(admin, session, envelope, undefined, requestId);
-    await dispatchWahaEvent(admin, canonica, envelope, requestId);
+    const extra: [Parameters<typeof dispatchWahaEvent>[4]?] = opcoes ? [opcoes] : [];
+    await dispatchWahaEvent(admin, canonica, envelope, requestId, ...extra);
   } catch (err) {
     if (err instanceof ErroDeIdentidadeDoCanal) {
       const removida =
