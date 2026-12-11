@@ -52,6 +52,7 @@ import {
   ArrowsClockwise,
   CheckCircle,
   CircleNotch,
+  Gear,
   Pause,
   Phone,
   Play,
@@ -236,8 +237,17 @@ export function ConnectionsClient({
   wahaConfigured,
   qrInicial,
   aoFecharQrInicial,
+  podeAjustar = false,
 }: {
   wahaConfigured: boolean;
+  /**
+   * Quem administra a INSTALAÇÃO. Sincronia de histórico e configurações do
+   * número só aparecem para ele, e mesmo assim fechadas até pedir "Ajustes
+   * avançados". Para os demais o cartão fica no que se opera no dia a dia:
+   * renomear, reconectar, pausar e excluir. O padrão é `false`: tela que
+   * esquecer de passar a prop esconde, não expõe.
+   */
+  podeAjustar?: boolean;
   /**
    * Sessão que chega pedindo QR pela URL (`/app/connections?qr=<id>`), vinda da
    * faixa de conexão caída. Abre o diálogo de pareamento direto, sem passar
@@ -270,6 +280,8 @@ export function ConnectionsClient({
   });
   const [creating, setCreating] = useState(false);
   const [guardarHistorico, setGuardarHistorico] = useState(false);
+  const [ajustesAbertos, setAjustesAbertos] = useState(false);
+  const mostrarAjustes = podeAjustar && ajustesAbertos;
   const [mostrarAnteriores, setMostrarAnteriores] = useState(false);
   const anteriores = useQuery({
     queryKey: ["channel-sessions", "archived"],
@@ -349,7 +361,7 @@ export function ConnectionsClient({
     try {
       const res = await apiClient.post<{ data: ChannelSession }>(
         "/api/v1/channel-sessions",
-        guardarHistorico ? { guardar_historico: true } : {},
+        mostrarAjustes && guardarHistorico ? { guardar_historico: true } : {},
         { idempotencyKey: (createKey.current ??= randomId()), timeoutMs: 120_000 },
       );
       invalidate();
@@ -365,7 +377,7 @@ export function ConnectionsClient({
     } finally {
       setCreating(false);
     }
-  }, [guardarHistorico, invalidate, t]);
+  }, [guardarHistorico, mostrarAjustes, invalidate, t]);
 
   const restaurarNumero = useCallback(
     async (canal: { id: string; display_name: string | null; phone_number: string | null }) => {
@@ -589,7 +601,21 @@ export function ConnectionsClient({
               automática. Ela fica ao lado dos dois botões de lote de propósito:
               os três são a mesma escrita (`metadata.disabled`), e a diferença é
               quando — agora, ou quando o operador escolher. */}
-          <AgendaDePausa canais={list} />
+          {mostrarAjustes && <AgendaDePausa canais={list} />}
+          {podeAjustar && (
+            <Button
+              variant="outline"
+              size="sm"
+              aria-expanded={ajustesAbertos}
+              onClick={() => {
+                setAjustesAbertos((valor) => !valor);
+                createKey.current = null;
+              }}
+            >
+              <Gear size={14} aria-hidden />
+              {t("Ajustes avançados")}
+            </Button>
+          )}
           <Button
             variant="outline"
             size="sm"
@@ -608,19 +634,21 @@ export function ConnectionsClient({
           </Button>
         </div>
       </div>
-      <label className="flex items-center gap-2 text-sm text-muted-foreground">
-        <input
-          type="checkbox"
-          checked={guardarHistorico}
-          disabled={creating || !wahaConfigured}
-          onChange={(event) => {
-            setGuardarHistorico(event.target.checked);
-            createKey.current = null;
-          }}
-        />
-        {t("Guardar histórico anterior ao conectar")}
-      </label>
-      {guardarHistorico && (
+      {mostrarAjustes && (
+        <label className="flex items-center gap-2 text-sm text-muted-foreground">
+          <input
+            type="checkbox"
+            checked={guardarHistorico}
+            disabled={creating || !wahaConfigured}
+            onChange={(event) => {
+              setGuardarHistorico(event.target.checked);
+              createKey.current = null;
+            }}
+          />
+          {t("Guardar histórico anterior ao conectar")}
+        </label>
+      )}
+      {mostrarAjustes && guardarHistorico && (
         <p className="text-xs text-muted-foreground">
           {t(
             "Permite importar o histórico disponível no aparelho. A escolha é aplicada antes do QR; as conversas já salvas no CRM continuam preservadas.",
@@ -655,13 +683,15 @@ export function ConnectionsClient({
         </Card>
       )}
 
-      <p className="text-sm text-muted-foreground">
-        {t(
-          "Novos canais começam em modo de teste, sem respostas automáticas até você autorizar números ou liberar o público.",
-        )}
-      </p>
+      {mostrarAjustes && (
+        <p className="text-sm text-muted-foreground">
+          {t(
+            "Novos canais começam em modo de teste, sem respostas automáticas até você autorizar números ou liberar o público.",
+          )}
+        </p>
+      )}
 
-      {list.length > 0 ? (
+      {mostrarAjustes && list.length > 0 ? (
         <ParaIntegrar
           campos={[]}
           ajuda={
@@ -702,12 +732,14 @@ export function ConnectionsClient({
           </Button>
         </details>
       )}
-      <Link
-        href="/app/settings/atendimento"
-        className="text-sm underline max-md:flex max-md:min-h-11 max-md:items-center"
-      >
-        {t("Configurar responsáveis por número")}
-      </Link>
+      {mostrarAjustes && (
+        <Link
+          href="/app/settings/atendimento"
+          className="text-sm underline max-md:flex max-md:min-h-11 max-md:items-center"
+        >
+          {t("Configurar responsáveis por número")}
+        </Link>
+      )}
       {!wahaConfigured && (
         <div className="rounded-md border border-warning bg-warning-bg p-4 text-sm text-warning-fg">
           <p className="font-medium">{t("O serviço do WhatsApp não está configurado.")}</p>
@@ -742,7 +774,7 @@ export function ConnectionsClient({
       {/* #4916: o padrão da EMPRESA fica no topo da aba por QR, e cada cartão
           abaixo tem o proxy próprio. A régua é a mesma (`resolverProxyDeSaida`):
           número, senão empresa, senão nada. */}
-      <ProxyPadraoDaEmpresa />
+      {mostrarAjustes && <ProxyPadraoDaEmpresa />}
 
       {isLoading ? (
         <p className="text-sm text-muted-foreground">{t("Carregando conexões…")}</p>
@@ -856,36 +888,40 @@ export function ConnectionsClient({
                     {t(MENSAGEM_DO_PROXY[motivoProxy])}
                   </p>
                 )}
-                <ChannelAiAccess channelId={c.id} />
-                {/* O celular conectado pode estar ligado a OUTRO sistema que manda um aviso
-                    automático — que não deve calar a IA. A lista é POR NÚMERO e só vale para o
-                    aparelho (o ingest do WAHA); ver `mensagens-do-aparelho-ignoradas.ts`. */}
-                <ChannelAparelhoIgnorado channelId={c.id} />
-                {/* #4670: a chave é POR CONEXÃO — o cartão de cada número tem o
-                    interruptor, e não há nada disso em Configurações da
-                    organização, onde só caberia desligar para todo mundo. */}
-                <NegocioDaConversa channelId={c.id} />
-                {/* Os dois são do cartão da conexão e não se substituem: o
-                    interruptor acima decide SE a conversa nova vira negócio; o
-                    seletor abaixo decide EM QUAL funil/etapa ela nasce quando
-                    nasce. Desligar o de cima torna o de baixo inerte — ele
-                    continua guardando a escolha para quando religarem, mas para
-                    de prometer que o contato entra no funil (#5142). */}
-                <FunilDeEntradaDoCartao channelId={c.id} />
-                {dependeDoTransporte(c) && <ChannelAcervo channelId={c.id} />}
-                {dependeDoTransporte(c) && <ProxyDoNumero channelId={c.id} status={c.status} />}
-                {dependeDoTransporte(c) && <ChannelHistorico channelId={c.id} />}
-                <p className="text-xs text-muted-foreground">
-                  {t(
-                    !policy
-                      ? "Consulte os responsáveis em Atendimento."
-                      : policy.mode === "legacy_unconfigured"
-                        ? "Usa todos os atendentes elegíveis da organização."
-                        : policy.mode === "restricted_empty"
-                          ? "Ninguém configurado — as conversas ficarão na fila."
-                          : "Somente as pessoas selecionadas recebem este número.",
-                  )}
-                </p>
+                {mostrarAjustes && (
+                  <>
+                    <ChannelAiAccess channelId={c.id} />
+                    {/* O celular conectado pode estar ligado a OUTRO sistema que manda um aviso
+                        automático — que não deve calar a IA. A lista é POR NÚMERO e só vale para o
+                        aparelho (o ingest do WAHA); ver `mensagens-do-aparelho-ignoradas.ts`. */}
+                    <ChannelAparelhoIgnorado channelId={c.id} />
+                    {/* #4670: a chave é POR CONEXÃO — o cartão de cada número tem o
+                        interruptor, e não há nada disso em Configurações da
+                        organização, onde só caberia desligar para todo mundo. */}
+                    <NegocioDaConversa channelId={c.id} />
+                    {/* Os dois são do cartão da conexão e não se substituem: o
+                        interruptor acima decide SE a conversa nova vira negócio; o
+                        seletor abaixo decide EM QUAL funil/etapa ela nasce quando
+                        nasce. Desligar o de cima torna o de baixo inerte — ele
+                        continua guardando a escolha para quando religarem, mas para
+                        de prometer que o contato entra no funil (#5142). */}
+                    <FunilDeEntradaDoCartao channelId={c.id} />
+                    {dependeDoTransporte(c) && <ChannelAcervo channelId={c.id} />}
+                    {dependeDoTransporte(c) && <ProxyDoNumero channelId={c.id} status={c.status} />}
+                    {dependeDoTransporte(c) && <ChannelHistorico channelId={c.id} />}
+                    <p className="text-xs text-muted-foreground">
+                      {t(
+                        !policy
+                          ? "Consulte os responsáveis em Atendimento."
+                          : policy.mode === "legacy_unconfigured"
+                            ? "Usa todos os atendentes elegíveis da organização."
+                            : policy.mode === "restricted_empty"
+                              ? "Ninguém configurado — as conversas ficarão na fila."
+                              : "Somente as pessoas selecionadas recebem este número.",
+                      )}
+                    </p>
+                  </>
+                )}
                 <div className="mt-auto flex flex-wrap gap-2">
                   <RenomearConexao
                     channelId={c.id}
@@ -940,10 +976,12 @@ export function ConnectionsClient({
                         {t("Gerar novo QR")}
                       </Button>
                     )}
-                  <Button variant="outline" size="sm" onClick={() => setAntiBanId(c.id)}>
-                    <ShieldCheck size={14} aria-hidden />
-                    {t("Proteção de envio")}
-                  </Button>
+                  {mostrarAjustes && (
+                    <Button variant="outline" size="sm" onClick={() => setAntiBanId(c.id)}>
+                      <ShieldCheck size={14} aria-hidden />
+                      {t("Proteção de envio")}
+                    </Button>
+                  )}
                   <Button
                     variant="outline"
                     size="sm"
@@ -964,13 +1002,14 @@ export function ConnectionsClient({
                     )}
                     {pausado ? t("Retomar") : t("Pausar")}
                   </Button>
-                  {capabilitiesOf((c.provider ?? DEFAULT_CHANNEL_PROVIDER) as ChannelProvider)
-                    .groups !== "none" && (
-                    <Button variant="outline" size="sm" onClick={() => setGruposId(c.id)}>
-                      <UsersThree size={14} aria-hidden />
-                      {t("Grupos")}
-                    </Button>
-                  )}
+                  {mostrarAjustes &&
+                    capabilitiesOf((c.provider ?? DEFAULT_CHANNEL_PROVIDER) as ChannelProvider)
+                      .groups !== "none" && (
+                      <Button variant="outline" size="sm" onClick={() => setGruposId(c.id)}>
+                        <UsersThree size={14} aria-hidden />
+                        {t("Grupos")}
+                      </Button>
+                    )}
                   <Button
                     variant="outline"
                     size="sm"

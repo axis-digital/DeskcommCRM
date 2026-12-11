@@ -52,8 +52,11 @@ export function ConexoesShell({
   graphParceiro = null,
   bot = null,
   chat = null,
+  podeAjustar = false,
 }: {
   wahaConfigured: boolean;
+  /** Quem administra a instalação abre os ajustes avançados dos números por QR. */
+  podeAjustar?: boolean;
   wacallsConfigured: boolean;
   podeCriarAgenteDeVoz: boolean;
   /**
@@ -153,6 +156,7 @@ export function ConexoesShell({
             caída quando o estado é SCAN_QR_CODE — o clique que diz "Escanear o
             QR" tem que mostrar o QR, não a lista. */}
         <ConnectionsClient wahaConfigured={wahaConfigured} qrInicial={qrDaUrl(params.get("qr"))}
+          podeAjustar={podeAjustar}
           aoFecharQrInicial={() => irPara(aba, sub)}
         />
       </TabsContent>

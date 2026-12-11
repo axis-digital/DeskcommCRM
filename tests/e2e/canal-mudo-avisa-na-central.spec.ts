@@ -4,6 +4,7 @@ import { createClient } from "@supabase/supabase-js";
 import { expect, test, type Page } from "./helpers/test";
 
 import { credenciaisSupabaseDeTeste } from "../../scripts/lib/env-de-teste";
+import { abrirAjustesAvancados, promoverAInstalacao } from "./helpers/ajustes-avancados";
 
 /**
  * O CANAL MUDO APARECE NA CENTRAL — E SOME QUANDO DEIXA DE SER VERDADE.
@@ -35,6 +36,7 @@ const SUFIXO = randomUUID().slice(0, 8);
 let orgId = "";
 let canalId = "";
 let email = "";
+let rebaixar = async () => {};
 
 async function insere(tabela: string, valores: Record<string, unknown>): Promise<string> {
   const { data, error } = await db.from(tabela).insert(valores).select("id").single();
@@ -75,6 +77,7 @@ test.describe("o canal em modo de teste avisa na Central", () => {
       email_confirm: true,
     });
     if (error || !data.user) throw error;
+    rebaixar = await promoverAInstalacao(data.user.id);
 
     orgId = await insere("organizations", {
       slug: `canal-mudo-${SUFIXO}`,
@@ -104,6 +107,7 @@ test.describe("o canal em modo de teste avisa na Central", () => {
   });
 
   test.afterAll(async () => {
+    await rebaixar();
     if (orgId) await db.from("organizations").delete().eq("id", orgId);
   });
 
@@ -136,6 +140,7 @@ test.describe("o canal em modo de teste avisa na Central", () => {
     await expect(page.getByText(`WhatsApp mudo ${SUFIXO}`, { exact: true })).toBeVisible({
       timeout: 60_000,
     });
+    await abrirAjustesAvancados(page);
     await page.getByRole("button", { name: "Configurar acesso da IA" }).click();
     const campo = page.getByLabel("Números autorizados para teste");
     await campo.fill("+5511999990000");

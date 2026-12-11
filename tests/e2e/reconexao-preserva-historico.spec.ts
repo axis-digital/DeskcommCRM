@@ -10,6 +10,7 @@ import { createClient } from "@supabase/supabase-js";
 import { credenciaisSupabaseDeTeste } from "../../scripts/lib/env-de-teste";
 import { expect, test } from "./helpers/test";
 import { receptorDeReconexao } from "./helpers/waha-reconexao";
+import { abrirAjustesAvancados, promoverAInstalacao } from "./helpers/ajustes-avancados";
 
 const c = credenciaisSupabaseDeTeste();
 const db = createClient(c.url, c.serviceRole, { auth: { persistSession: false } });
@@ -38,6 +39,7 @@ test("excluir e reconectar o mesmo número mantém conversa, mensagens, agente e
   const senha = `Local-${randomUUID()}!`;
   const nome = `rc-${randomUUID().slice(0, 8)}`;
   let userId = "";
+  let rebaixar = async () => {};
   let org = "";
   let liberarConsulta = () => {};
   let bloquearConsulta = false;
@@ -45,6 +47,7 @@ test("excluir e reconectar o mesmo número mantém conversa, mensagens, agente e
     const usuario = await db.auth.admin.createUser({ email, password: senha, email_confirm: true });
     if (usuario.error || !usuario.data.user) throw usuario.error ?? new Error("Usuário ausente.");
     userId = usuario.data.user.id;
+    rebaixar = await promoverAInstalacao(userId);
     org = String(
       (
         await inserir("organizations", {
@@ -193,6 +196,7 @@ test("excluir e reconectar o mesmo número mantém conversa, mensagens, agente e
       )
       .not.toBeNull();
 
+    await abrirAjustesAvancados(page);
     await page
       .getByRole("checkbox", { name: "Guardar histórico anterior ao conectar", exact: true })
       .check();
@@ -478,6 +482,7 @@ test("excluir e reconectar o mesmo número mantém conversa, mensagens, agente e
       }
       await db.from("organizations").delete().eq("id", org);
     }
+    await rebaixar();
     if (userId) await db.auth.admin.deleteUser(userId);
   }
 });

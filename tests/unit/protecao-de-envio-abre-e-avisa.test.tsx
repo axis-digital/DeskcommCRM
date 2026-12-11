@@ -231,11 +231,12 @@ describe("#669 — painel não morre mudo quando a conexão sumiu da lista", () 
     listagem.data = [canal()];
     pacing.lista = []; // lista velha: a conexão existe, a ficha de pacing não chegou
 
-    render(wrap(<ConnectionsClient wahaConfigured />));
+    render(wrap(<ConnectionsClient wahaConfigured podeAjustar />));
 
     // Antes de abrir, nada de painel fantasma (o Sheet só monta quando pedido).
     expect(screen.queryByTestId("anti-ban-indisponivel")).toBeNull();
 
+    fireEvent.click(screen.getByRole("button", { name: "Ajustes avançados" }));
     fireEvent.click(screen.getByRole("button", { name: /Proteção de envio/ }));
 
     expect(await screen.findByTestId("anti-ban-indisponivel")).toBeInTheDocument();

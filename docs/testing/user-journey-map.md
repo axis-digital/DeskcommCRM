@@ -4949,3 +4949,12 @@ Em Análise, a gestão lê o funil por período e investiga a atribuição regis
 contato, inclusive os que chegaram sem rastreio. A jornada automatizada
 (`tests/e2e/paineis-de-origem-e-vendas.spec.ts`) confere o valor de um ganho, a conversão,
 o filtro de origem e a continuidade até a ficha do contato.
+
+## Conexões: o cartão do número por QR para quem usa o CRM `[P1]`
+
+Quem usa o CRM conecta o número e o opera pelo cartão: Renomear, Reconectar, Pausar e
+Excluir. Sincronia de histórico e configurações ficam em **Ajustes avançados**, que só o
+administrador da instalação vê. Prova de 11 de dezembro de 2026, em ambiente local com
+baseline: o cartão como o administrador da empresa o vê
+(`evidence/card-de-conexao/01-cliente.png`) e os ajustes abertos pelo administrador da
+instalação (`evidence/card-de-conexao/02-administrador-com-ajustes-abertos.png`).
