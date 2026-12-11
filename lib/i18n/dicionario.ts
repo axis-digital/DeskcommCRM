@@ -55,6 +55,7 @@ type Traducoes = Record<string, Partial<Record<Exclude<Idioma, "pt-BR">, string>
 export const DICIONARIO: Traducoes = {
   "Aguardando sincronização do histórico": { es: "Esperando la sincronización del historial" },
   "Reconectar número anterior": { es: "Volver a conectar un número anterior" },
+  "Ajustes avançados": { es: "Ajustes avanzados" },
   "Guardar histórico anterior ao conectar": { es: "Guardar el historial anterior al conectar" },
   "Permite importar o histórico disponível no aparelho. A escolha é aplicada antes do QR; as conversas já salvas no CRM continuam preservadas.": { es: "Permite importar el historial disponible en el dispositivo. La elección se aplica antes del QR; las conversaciones ya guardadas en el CRM se conservan." },
   "Escolha o número para recuperar seu histórico e suas configurações. Escaneie o QR com o mesmo número.": { es: "Elige el número para recuperar su historial y sus ajustes. Escanea el QR con el mismo número." },

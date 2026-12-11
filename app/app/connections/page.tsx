@@ -2,7 +2,7 @@ import type { Metadata } from "next";
 import { redirect } from "next/navigation";
 
 import { requireAuth, resolveActiveOrg } from "@/lib/auth/server";
-import { ROLE_RANK } from "@/lib/auth/types";
+import { ROLE_RANK, escreveComoPlatformAdmin } from "@/lib/auth/types";
 import { supportWriteError } from "@/lib/impersonate/support";
 import { ConexoesShell } from "@/components/connections/ConexoesShell";
 import { ROTULO_DO_CANAL as ROTULO_DO_ROBO } from "@/lib/channels/bot/connect";
@@ -49,6 +49,7 @@ export default async function ConnectionsPage() {
       <ConexoesShell
         wahaConfigured={wahaConfigured}
         wacallsConfigured={wacallsConfigured}
+        podeAjustar={escreveComoPlatformAdmin(user)}
         podeCriarAgenteDeVoz={
           ROLE_RANK[activeOrg.role] >= ROLE_RANK.admin && !supportWriteError(user.support, activeOrg.orgId)
         }

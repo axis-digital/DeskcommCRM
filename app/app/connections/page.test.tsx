@@ -84,3 +84,16 @@ it("com o chat no site desligado para a organização, a aba nem aparece", async
   await renderizarEm("es");
   expect(screen.queryByRole("tab", { name: "Chat en el sitio" })).toBeNull();
 });
+
+// Sincronia e configurações do número por QR são ajustes da instalação: quem
+// decide se a tela oferece abri-los é a página, e o padrão é não oferecer.
+it.each([
+  ["administrador da empresa", { is_platform_admin: false }, false],
+  ["administrador da instalação", { is_platform_admin: true, platform_admin_scope: "full" }, true],
+  ["suporte só de leitura", { is_platform_admin: true, platform_admin_scope: "support_readonly" }, false],
+])("ajustes avançados para %s: %o", async (_quem, usuario, esperado) => {
+  mocks.requireAuth.mockResolvedValue({ ...usuario, support: null, idioma: "pt-BR" });
+  const pagina = (await ConnectionsPage()) as ReactElement<{ children: ReactElement[] }>;
+  const tela = pagina.props.children[1] as ReactElement<{ podeAjustar: boolean }>;
+  expect(tela.props.podeAjustar).toBe(esperado);
+});

@@ -126,7 +126,8 @@ describe("restauração do número e escolha antes do QR", () => {
   it("envia a política escolhida antes de apresentar o QR", async () => {
     listagem.data = [];
     postMock.mockResolvedValue({ data: canal({ status: "SCAN_QR_CODE" }) });
-    render(wrap(<ConnectionsClient wahaConfigured />));
+    render(wrap(<ConnectionsClient wahaConfigured podeAjustar />));
+    fireEvent.click(screen.getByRole("button", { name: "Ajustes avançados" }));
     fireEvent.click(
       screen.getByRole("checkbox", { name: "Guardar histórico anterior ao conectar" }),
     );

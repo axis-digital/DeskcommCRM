@@ -42,6 +42,7 @@ import { test, type Locator, type Page } from "./helpers/test";
 import { lerCreds, loginComoAdmin } from "./helpers/login-admin";
 
 import { admin, creds, expect, insere, type Creds } from "./qa-l12-comum";
+import { abrirAjustesAvancados, promoverAInstalacao } from "./helpers/ajustes-avancados";
 
 /** O piso de alvo de toque, o mesmo de `celular-cabe-na-tela.spec.ts`. */
 const PISO_DE_TOQUE = 44;
@@ -82,8 +83,12 @@ test.describe("vendas e dinheiro no celular", () => {
   let propostasAntes: unknown;
   const ids = { contato: "", negocio: "", proposta: "", demanda: "", conta: "", lancamento: "" };
 
+  let rebaixar = async () => {};
+
   test.beforeAll(async () => {
     c = creds();
+    const logins = lerCreds() as unknown as { users: { admin: { id: string } } };
+    rebaixar = await promoverAInstalacao(logins.users.admin.id);
 
     // O radar de `scripts/seed-e2e-radar.ts`: um negócio frio com conversa sem
     // dono, que é o que faz o botão "Assumir" aparecer. Idempotente.
@@ -170,6 +175,7 @@ test.describe("vendas e dinheiro no celular", () => {
   });
 
   test.afterAll(async () => {
+    await rebaixar();
     // Cada passo roda mesmo que o anterior falhe, e o que falhou é cobrado no
     // fim: limpeza que engole erro deixa dado de teste para trás calada.
     const erros: string[] = [];
@@ -220,6 +226,7 @@ test.describe("vendas e dinheiro no celular", () => {
     await expect(conectar).toBeVisible({ timeout: 30_000 });
     await semRolagemNoMain(page, "Conexões");
     await dentroDaTela(conectar, "Conectar novo WhatsApp");
+    await abrirAjustesAvancados(page);
     await dentroDaTela(page.getByRole("button", { name: "Agendar pausa" }), "Agendar pausa");
     const responsaveis = page.getByRole("link", { name: "Configurar responsáveis por número" });
     expect((await medir(responsaveis)).height, "link de responsáveis").toBeGreaterThanOrEqual(PISO_DE_TOQUE);
