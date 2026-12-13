@@ -25,6 +25,8 @@ afterEach(cleanup);
 describe("chave causal na tela de Conversões", () => {
   it("explica que o envio depende da mensagem em português e espanhol, sem marca fixa", () => {
     const tela = render(<LeadSubmittedCausal ligado={false} idioma="pt-BR" />);
+    // A explicação longa mora no balão de informação: abre-se o "i" para lê-la.
+    fireEvent.click(screen.getByRole("button", { name: "Mais detalhes" }));
     expect(
       screen.getByText(
         "Quando alguém clicar em um anúncio Click-to-WhatsApp e efetivamente enviar uma mensagem, o sistema poderá registrar um LeadSubmitted na Meta. Apenas abrir a conversa não gera conversão.",

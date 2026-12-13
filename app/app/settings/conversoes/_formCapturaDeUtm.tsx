@@ -27,6 +27,7 @@ import { useTelefoneExemplo } from "@/hooks/contacts/useTelefoneExemplo";
 import { traduzir } from "@/lib/i18n/dicionario";
 import type { Idioma } from "@/lib/i18n/idiomas";
 import type { EstadoDaCaptura } from "@/lib/plataformas-de-anuncio/landing-config";
+import { DicaDeAjuda } from "./_dica";
 
 const ERRO_EM_PORTUGUES: Record<string, string> = {
   validation_failed: "Confira os campos: algum valor não está no formato esperado.",
@@ -117,21 +118,30 @@ export function FormularioDeCapturaDeUtm({
   }
 
   return (
-    <Card className="p-6" data-testid={`captura-${plataforma}`}>
+    <Card className="p-5" data-testid={`captura-${plataforma}`}>
       <form onSubmit={salvar} className="flex flex-col gap-5">
         <div className="flex flex-col gap-1">
           <p className="font-medium">
             {t(
               plataforma === "google"
-                ? "Captura de origem do Google Ads"
-                : "Endereço de captura (sem script na página)",
+                ? "Endereço de captura — Google Ads"
+                : "Endereço de captura — Meta Ads",
             )}
           </p>
-          <p className="text-sm text-muted-foreground">
-            {t(
-              "Em vez do link do WhatsApp, o botão da sua página aponta para este endereço. Ele guarda a origem, cria um código curto e abre o WhatsApp com esse código no texto — o visitante não vê nada além do botão de sempre.",
-            )}
-          </p>
+          <div className="flex items-start gap-1.5">
+            <p className="text-sm text-muted-foreground">
+              {t(
+                "O botão da página aponta para este endereço, que guarda a origem e abre o WhatsApp.",
+              )}
+            </p>
+            <DicaDeAjuda rotulo={t("Mais detalhes")}>
+              <p>
+                {t(
+                  "Em vez do link do WhatsApp, o botão da sua página aponta para este endereço. Ele guarda a origem, cria um código curto e abre o WhatsApp com esse código no texto — o visitante não vê nada além do botão de sempre.",
+                )}
+              </p>
+            </DicaDeAjuda>
+          </div>
         </div>
 
         <div className="flex flex-col gap-2">
@@ -179,11 +189,18 @@ export function FormularioDeCapturaDeUtm({
             <Label htmlFor={`${plataforma}_captura_habilitada`}>
               {t("Endereço de captura ligado")}
             </Label>
-            <p className="text-xs text-muted-foreground">
-              {t(
-                "Desligar faz o endereço parar de responder. Quem já usa o link do WhatsApp direto não é afetado.",
-              )}
-            </p>
+            <div className="flex items-start gap-1.5">
+              <p className="text-xs text-muted-foreground">
+                {t("Desligar para de responder neste endereço.")}
+              </p>
+              <DicaDeAjuda rotulo={t("Mais detalhes")}>
+                <p>
+                  {t(
+                    "Desligar faz o endereço parar de responder. Quem já usa o link do WhatsApp direto não é afetado.",
+                  )}
+                </p>
+              </DicaDeAjuda>
+            </div>
           </div>
           <Switch
             id={`${plataforma}_captura_habilitada`}
@@ -195,20 +212,32 @@ export function FormularioDeCapturaDeUtm({
         <div className="rounded-md border p-4">
           <p className="text-sm font-medium">{t("Cole este endereço no botão da sua página")}</p>
           {plataforma === "google" && (
-            <p className="mt-2 text-sm">
-              {t(
-                "O botão do site precisa repassar gclid, gbraid ou wbraid recebidos na página. Um endereço fixo sem esses parâmetros não identifica o clique. Mantenha o código na mensagem enviada ao WhatsApp.",
-              )}
-            </p>
+            <div className="flex items-start gap-1.5">
+              <p className="mt-2 text-sm">{t("Repasse gclid, gbraid ou wbraid na página.")}</p>
+              <DicaDeAjuda rotulo={t("Mais detalhes")}>
+                <p>
+                  {t(
+                    "O botão do site precisa repassar gclid, gbraid ou wbraid recebidos na página. Um endereço fixo sem esses parâmetros não identifica o clique. Mantenha o código na mensagem enviada ao WhatsApp.",
+                  )}
+                </p>
+              </DicaDeAjuda>
+            </div>
           )}
           <code className="mt-2 block overflow-x-auto rounded-md bg-muted/50 p-2 text-xs break-all">
             {urlParaColar}
           </code>
-          <p className="mt-2 text-xs text-muted-foreground">
-            {t(
-              "Os campos entre chaves são preenchidos pela própria plataforma de anúncio quando você os põe nos parâmetros de URL do anúncio. Se a sua página serve mais de uma campanha, o botão precisa repassar os parâmetros que a página recebeu — sem isso a conversa entra sem origem.",
-            )}
-          </p>
+          <div className="flex items-start gap-1.5">
+            <p className="mt-2 text-xs text-muted-foreground">
+              {t("Os campos entre chaves vêm da plataforma de anúncio.")}
+            </p>
+            <DicaDeAjuda rotulo={t("Mais detalhes")}>
+              <p>
+                {t(
+                  "Os campos entre chaves são preenchidos pela própria plataforma de anúncio quando você os põe nos parâmetros de URL do anúncio. Se a sua página serve mais de uma campanha, o botão precisa repassar os parâmetros que a página recebeu — sem isso a conversa entra sem origem.",
+                )}
+              </p>
+            </DicaDeAjuda>
+          </div>
           <Button type="button" variant="outline" className="mt-3" onClick={copiar}>
             {t("Copiar endereço")}
           </Button>

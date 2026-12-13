@@ -36,6 +36,8 @@ describe("a chave da venda pelo canal na tela de Conversões (#4552)", () => {
   it("sem canal que envie e com a chave desligada, não oferece a chave e aponta a conexão direta", () => {
     render(<VendaPeloCanal ligada={false} idioma="pt-BR" temCanalQueEnvia={false} />);
     expect(screen.queryByRole("switch")).toBeNull();
+    expect(screen.getByText(/Indisponível: nenhum canal conectado/)).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Mais detalhes" }));
     expect(screen.getByText(/Indisponível: nenhum canal desta organização/)).toBeTruthy();
     expect(screen.getByText(/conexão direta com a Meta/)).toBeTruthy();
   });
@@ -51,6 +53,8 @@ describe("a chave da venda pelo canal na tela de Conversões (#4552)", () => {
 
   it("explica em espanhol quando não há canal que envie", () => {
     render(<VendaPeloCanal ligada={false} idioma="es" temCanalQueEnvia={false} />);
+    expect(screen.getByText(/No disponible: ningún canal conectado/)).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Más detalles" }));
     expect(screen.getByText(/No disponible: ningún canal de esta organización/)).toBeTruthy();
   });
 

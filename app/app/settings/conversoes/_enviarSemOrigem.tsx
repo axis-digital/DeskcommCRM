@@ -14,6 +14,7 @@ import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
 import { traduzir } from "@/lib/i18n/dicionario";
 import type { Idioma } from "@/lib/i18n/idiomas";
+import { DicaDeAjuda } from "./_dica";
 
 const ERRO: Record<string, string> = {
   unauthenticated: "Sua sessão expirou. Entre de novo.",
@@ -43,17 +44,24 @@ export function EnviarSemOrigem({ ligada, idioma }: { ligada: boolean; idioma: I
   }
 
   return (
-    <Card className="p-6">
+    <Card className="p-5">
       <div className="flex items-start justify-between gap-4">
         <div className="flex flex-col gap-1">
           <Label htmlFor="enviar_sem_origem">
             {t("Enviar vendas de contatos sem anúncio nem site")}
           </Label>
-          <p className="max-w-2xl text-xs text-muted-foreground">
-            {t(
-              "Venda de quem chegou sem anúncio, sem clique e sem passar pela página de rastreio. Sai para a Meta e para o Google com o telefone e o e-mail em hash. As plataformas a tratam como venda orgânica no otimizador. Vem desligado: ligue só se quiser que essas vendas entrem na otimização.",
-            )}
-          </p>
+          <div className="flex items-start gap-1.5">
+            <p className="max-w-2xl text-xs text-muted-foreground">
+              {t("Inclui na Meta e no Google as vendas sem anúncio nem site.")}
+            </p>
+            <DicaDeAjuda rotulo={t("Mais detalhes")}>
+              <p>
+                {t(
+                  "Venda de quem chegou sem anúncio, sem clique e sem passar pela página de rastreio. Sai para a Meta e para o Google com o telefone e o e-mail em hash. As plataformas a tratam como venda orgânica no otimizador. Vem desligado: ligue só se quiser que essas vendas entrem na otimização.",
+                )}
+              </p>
+            </DicaDeAjuda>
+          </div>
         </div>
         <Switch
           id="enviar_sem_origem"

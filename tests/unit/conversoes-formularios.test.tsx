@@ -171,6 +171,11 @@ describe("formulários de conversão", () => {
         }),
       ),
     );
+    // A orientação do gclid/wbraid mora num balão "i": abre cada um até achar a frase.
+    for (const botao of screen.getAllByRole("button", { name: "Mais detalhes" })) {
+      fireEvent.click(botao);
+      if (screen.queryByText(/O botão do site precisa repassar/)) break;
+    }
     expect(screen.getByText(/O botão do site precisa repassar/)).toBeTruthy();
   });
   it("a conexão salva venda sem valor, categoria e telefone criptografado", async () => {
