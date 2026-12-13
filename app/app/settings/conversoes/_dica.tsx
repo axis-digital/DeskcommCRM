@@ -29,7 +29,7 @@ export function DicaDeAjuda({
         <button
           type="button"
           aria-label={rotulo}
-          className={`relative inline-flex size-5 shrink-0 items-center justify-center rounded-full text-muted-foreground transition-colors after:absolute after:-inset-2 hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none data-[state=open]:bg-muted data-[state=open]:text-foreground ${className}`}
+          className={`relative inline-flex size-5 shrink-0 items-center justify-center rounded-full text-muted-foreground transition-colors after:absolute after:-inset-2 hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-hidden data-[state=open]:bg-muted data-[state=open]:text-foreground ${className}`}
         >
           <Info aria-hidden="true" className="size-4" />
         </button>

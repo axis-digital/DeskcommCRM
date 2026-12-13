@@ -85,7 +85,7 @@ export function SecaoDeConversoes({
           {ajuda ? (
             <Link
               href={ajuda.href}
-              className="inline-flex items-center gap-1 rounded-sm text-xs font-medium text-primary underline-offset-4 hover:underline focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+              className="inline-flex items-center gap-1 rounded-sm text-xs font-medium text-primary underline-offset-4 hover:underline focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-hidden"
             >
               <Question aria-hidden="true" className="size-3.5" />
               {ajuda.rotulo}
@@ -154,7 +154,7 @@ export function NavegacaoDeConversoes({
           <li key={item.id} className="shrink-0">
             <a
               href={`#${item.id}`}
-              className="flex min-h-10 items-center gap-2 rounded-md border px-3 py-2 text-sm whitespace-nowrap text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none lg:border-transparent"
+              className="flex min-h-10 items-center gap-2 rounded-md border px-3 py-2 text-sm whitespace-nowrap text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-hidden lg:border-transparent"
             >
               <span
                 aria-hidden="true"

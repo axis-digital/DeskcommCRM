@@ -57,7 +57,7 @@ export function GrupoRecolhivel({
           aria-expanded={aberto}
           aria-controls={idDoPainel}
           onClick={() => setAberto((valor) => !valor)}
-          className="flex min-h-11 min-w-0 flex-1 items-center gap-2.5 rounded-md px-3 py-2 text-left focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+          className="flex min-h-11 min-w-0 flex-1 items-center gap-2.5 rounded-md px-3 py-2 text-left focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-hidden"
         >
           <CaretDown
             aria-hidden="true"
