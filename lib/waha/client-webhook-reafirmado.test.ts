@@ -321,7 +321,14 @@ describe("o checkHealth do canal por QR chama o vigia", () => {
       organizationId: "org",
       sessionRef: NOME,
     });
-    expect(saude).toEqual({ reachable: true, status: "WORKING", detail: null });
+    // Sem o aparelho (`me`) no retrato da sessão a sonda não mede a restrição de envio
+    // (#5891, upstream 1.144.0) e o diz em `defeitosSemMedida`; o resto da saúde é o de sempre.
+    expect(saude).toEqual({
+      reachable: true,
+      status: "WORKING",
+      detail: null,
+      defeitosSemMedida: ["envio_restrito"],
+    });
     expect(puts).toHaveLength(1);
     expect(puts[0]!.config.webhooks).toEqual([entradaDoCrm()]);
   });

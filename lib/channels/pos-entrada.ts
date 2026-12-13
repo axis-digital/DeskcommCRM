@@ -1426,11 +1426,13 @@ async function guardarOrigemDaPagina(
     }
 
     // `cliqueEm` é a hora do clique gravado pelo link (só no caminho do ref):
-    // é ela, e não a hora desta mensagem, que entra no `fbc`.
+    // é ela, e não a hora desta mensagem, que entra no `fbc` quando o clique
+    // não trouxe o cookie `_fbc` do Pixel (#5391).
     const origem = {
       utm,
       capturadaEm: new Date().toISOString(),
       cliqueEm: casado?.criadoEm ?? null,
+      ...(casado?.cookiesDoPixel ? { cookiesDoPixel: casado.cookiesDoPixel } : {}),
     };
 
     // Preserva o `source` de quem já é cliente da loja ('nuvemshop'); ver o invólucro.
