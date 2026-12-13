@@ -4958,3 +4958,25 @@ administrador da instalação vê. Prova de 11 de dezembro de 2026, em ambiente 
 baseline: o cartão como o administrador da empresa o vê
 (`evidence/card-de-conexao/01-cliente.png`) e os ajustes abertos pelo administrador da
 instalação (`evidence/card-de-conexao/02-administrador-com-ajustes-abertos.png`).
+
+## Conversões: a página em seções nomeadas `[P1]`
+
+A aba Configuração de Configurações › Conversões deixou de ser uma pilha de blocos sem título.
+Cada assunto tem a sua seção (Regras gerais de envio, Meta Ads, Google Analytics 4, Google Ads,
+Origem pelo site, Conversões que não foram reportadas), com descrição de uma linha, selo de
+estado e índice lateral por âncoras. A explicação longa abre num ícone "i", e os subgrupos
+avançados de "Origem pelo site" começam recolhidos, com o estado no cabeçalho.
+
+Prova de 11 e 12 de dezembro de 2026, no navegador (Chromium, 1440 px e 390 px), com o Supabase
+local semeado pelo `seed-e2e-credentials.ts` e SEM conta de anúncio conectada: a página antes
+(`evidence/conversoes-layout/01-antes-pagina-inteira.png`), depois, com tudo recolhido
+(`evidence/conversoes-layout/02-depois-recolhido.png`), com grupos abertos
+(`evidence/conversoes-layout/03-depois-grupos-expandidos.png`), o balão de informação
+(`evidence/conversoes-layout/04-depois-balao-de-informacao.png`), o link "Como gerar o token"
+(`evidence/conversoes-layout/05-depois-link-como-gerar-o-token.png`) e no celular
+(`evidence/conversoes-layout/06-depois-mobile.png`).
+
+**Não provado por tela:** os grupos "Regras por etapa do funil" (Meta e Google Ads), que só
+aparecem com a conta conectada — cobertos por `tests/e2e/conversoes-reprocessamento.spec.ts` e
+pelos testes unitários de `GrupoRecolhivel`. Os links "Como gerar o token" apontam para
+`/app/ajuda` até existir artigo próprio (constantes em `_ajudaDeToken.ts`).

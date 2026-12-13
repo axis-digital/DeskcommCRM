@@ -5,6 +5,7 @@ import type { Database } from "@/lib/database.types";
 import { expect, test } from "./helpers/test";
 import { credenciaisSupabaseDeTeste } from "../../scripts/lib/env-de-teste";
 import { lerCreds, loginComoAdmin } from "./helpers/login-admin";
+import { abrirAjuda, abrirGrupo } from "./helpers/grupo-recolhivel";
 
 // O segundo login pode aguardar uma janela TOTP inteira antes de testar a tela.
 test.describe.configure({ timeout: 60_000 });
@@ -75,6 +76,8 @@ test("conversões: instalação sem credenciais explica a ausência e permite re
     await page.goto("/app/settings/conversoes");
     await expect(page.getByRole("heading", { name: "Conversões", exact: true })).toBeVisible();
     await expect(page.getByTestId("google-ads-nao-configurado")).toBeVisible();
+    // A explicação mora no balão "i" da seção de pendências.
+    await abrirAjuda(page, "#pendencias");
     await expect(page.getByText(/Aceite da API não confirma atribuição/)).toBeVisible();
     const linha = page.getByRole("row").filter({ hasText: titulo });
     await expect(linha.getByRole("cell", { name: "Google Ads", exact: true })).toBeVisible();
@@ -190,6 +193,7 @@ test("regras de etapa da Meta: sem conexão direta, aparecem quando a venda sai 
       .eq("id", org);
     if (e2) throw e2;
     await page.reload();
+    await abrirGrupo(page, "regras-meta");
     await expect(titulo).toBeVisible();
     await expect(page.getByText(etapa, { exact: true })).toBeVisible();
     await titulo.scrollIntoViewIfNeeded();
@@ -232,6 +236,7 @@ test("captura Google: configure pela tela, recarregue e leve wbraid ao link do W
   let site: ReturnType<typeof createServer> | undefined;
   try {
     await page.goto("/app/settings/conversoes");
+    await abrirGrupo(page, "captura-google");
     const form = page.getByTestId("captura-google");
     await form.getByLabel("Para qual WhatsApp mandar", { exact: true }).fill("+5511999999999");
     await form
@@ -242,6 +247,8 @@ test("captura Google: configure pela tela, recarregue e leve wbraid ao link do W
     await form.getByRole("button", { name: "Salvar endereço de captura", exact: true }).click();
     await expect(page.getByText("Endereço de captura salvo.", { exact: true })).toBeVisible();
     await page.reload();
+    await abrirGrupo(page, "captura-google");
+    await abrirGrupo(page, "script-do-site");
     await expect(form.getByLabel("Para qual WhatsApp mandar", { exact: true })).toHaveValue(
       "+5511999999999",
     );
