@@ -383,3 +383,44 @@ A consulta `organizations:organization_id(status)` foi provada por leitura com `
 contra HTTP 300 da consulta anterior), sem recuperar conteúdo de mensagens.
 Hotfix preparado localmente em `fix/conferencia-relacao-organizacao`; publicar, mesclar e promover
 são os próximos passos. Não há alteração de schema nesse hotfix.
+
+## Produção `17c19817ad` — upstream v1.148.0 e revisão dos atendimentos não comerciais (2026-12-14)
+
+Deploy autorizado pelo dono e executado a partir de
+`/root/orca/deployments/deskcomm-main1214-17c19817ad/deploy.sh`. Antes: `e4fc8dc71a` (v1.143.0) nos
+três serviços. A v1.144.0 (PR #105) tinha sido ensaiada em 11/12, sem registro de execução; este
+deploy leva a produção da v1.143.0 direto à v1.148.0, com 31 migrations novas.
+
+Entrou: PR #105 (upstream v1.144.0), PR #106 (página de Conversões em seções), PR #107 (upstream
+v1.148.0) e PR #108 (correções da revisão dos atendimentos não comerciais, migration 9912).
+
+- Manutenção: **17:28:22–17:30:52 UTC** (14:28:22–14:30:52 em Fortaleza), 150 segundos; `DEPLOY_OK`.
+- App, worker e scheduler: revision `17c19817ada3a32fc24ccf4a1acbcd92e00348ef`, todos `healthy`.
+- Imagens: app `sha256:9e3bd9c9b191bca1f581c1b1f91aca0f06c6a3759a0ae37402c7663295aad596`,
+  worker `sha256:6ae47380b80af8ff0f557704816a3181358eb862bd8626d855532ee8ebd17901`,
+  scheduler `sha256:ea772f982929b5e0b94af5b6d5ddc2df388e228c5e5b7d2ec84f98e649928f8a`.
+- CI da `main`: a primeira execução falhou em `invariants-majors (15)`, no teste de desempenho
+  `metricas-cortam-pela-janela` (42 ms contra 38 ms). Os jobs que falharam foram reexecutados e o
+  ensaio só rodou com o CI verde.
+- Ensaio em cópia da produção (Postgres sem rede): `REHEARSAL_OK`, restore sem erro, contagens
+  centrais iguais, integridade em zero, nenhum módulo suspenso, objetos da 9912 e da v1.148.0 presentes.
+- Backup fresco: `/root/backups/deskcomm/main1214-17c19817ad/predeploy-final.dump`.
+  Contagens centrais preservadas depois do baseline.
+- Saúde pública: versão `1.148.0`, Supabase/Redis/WAHA `ok`; `/` 200 e `/app` 307. Nos três minutos
+  seguintes, nenhum `error` ou `PGRST201` no app e nenhum `FALHOU` no scheduler. Sem prova de tela
+  e sem acompanhamento da primeira hora.
+- A primeira chamada pública de saúde estourou 20 s; a tentativa seguinte passou.
+
+**Como voltar as imagens:** os pins anteriores estão em `pins.immediately-before.yml`, na pasta do
+backup, e o compose anterior em `/root/orca/deployments/deskcomm-card-conexao-20261211/`. A imagem
+antiga rodando sobre o schema novo **não foi ensaiada**, nem a restauração do dump sobre a produção.
+
+**Pendências do kit de deploy:**
+
+- O `deploy.sh` volta os pins a partir de `pins.immediately-before.yml`, mas não grava esse arquivo:
+  uma falha no meio do deploy não voltaria as imagens sozinha. O arquivo foi copiado de
+  `pins.before.yml` depois do deploy (o preflight tinha conferido que eram os pins em uso). O próximo
+  kit precisa gravá-lo antes de parar o CRM.
+- O baseline ainda precisa de uma segunda passada: a 1ª suspende o módulo financeiro por posse de
+  `channel_comments`. A correção é chamar `fn_normalizar_posse_do_public()` imediatamente antes de
+  `fn_reaplicar_modulos_instalados()` no `baseline.sql` (PR próprio, com `pnpm test:db`).
