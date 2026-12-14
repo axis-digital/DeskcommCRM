@@ -57,6 +57,7 @@ vi.mock("next/navigation", () => ({
 }));
 vi.mock("@/lib/audit", () => ({ audit: vi.fn(async () => undefined) }));
 vi.mock("@/lib/auth/server", () => ({
+  mfaEmDivida: vi.fn(async () => false),
   loadAuthUser: vi.fn(async () => ({
     id: USER,
     email: "dono@qa.local",
