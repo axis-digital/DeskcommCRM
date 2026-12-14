@@ -26,6 +26,14 @@ import { requireSupportWrite } from "@/lib/impersonate/support";
  * tem sessão no transporte para parar e subir — `waha_session_name` é NULL nele
  * por CHECK. Reiniciar não é a operação dele; trocar a credencial é.
  *
+ * Número RESTRITO pelo WhatsApp (timelock 463 / capping 475) é recusado com 409
+ * `numero_restrito` e sem tocar o transporte (#5892). Reiniciar a sessão não
+ * desfaz a restrição, o número restrito PERDE os dispositivos conectados e o
+ * WAHA recomenda não reiniciar durante o bloqueio: o que a tela oferece como
+ * socorro era o que piorava o quadro (38 reconexões num mês numa instalação
+ * real). Quem reconecta mesmo assim manda `confirmar_restrito: true`, e a
+ * auditoria registra a escolha.
+ *
  * Admin only. organization_id vem da sessão — nunca do path/body.
  */
 import { randomUUID } from "node:crypto";
@@ -50,6 +58,7 @@ import { ARCHIVED_AT, queryTolerantToMissingArchived } from "@/lib/channels/arch
 import { reactivateChannelSession } from "@/lib/channels/reactivate";
 import { createClient } from "@/lib/supabase/server";
 import { getWahaClient, wahaFriendlyError } from "@/lib/waha/client";
+import { CODIGO_NUMERO_RESTRITO, restricaoQuePedeConfirmacao } from "@/lib/channels/restricao-na-reconexao";
 import { traduzir } from "@/lib/i18n/dicionario";
 import { barreiraDeProxyDaRota, falhaDoCodigoDeProxy } from "@/lib/waha/proxy-na-rota";
 import { ErroDeProxy } from "@/lib/waha/proxy-antes-do-inicio";
@@ -62,6 +71,11 @@ export const dynamic = "force-dynamic";
 const reconnectSchema = z.object({
   force: z.boolean().optional(),
   restore: z.boolean().optional(),
+  /**
+   * `true` = o operador viu o aviso de número restrito e escolheu reconectar
+   * assim mesmo. Sem ele, número restrito é recusado com 409 (#5892).
+   */
+  confirmar_restrito: z.boolean().optional(),
 });
 
 /**
@@ -97,6 +111,7 @@ export async function POST(
     return fail("validation_failed", "Informe as opções de reconexão.", 422, { requestId });
   const force = parsedBody.success ? (parsedBody.data.force ?? false) : false;
   const restore = parsedBody.data.restore === true;
+  const confirmouRestricao = parsedBody.data.confirmar_restrito === true;
 
   const authz = await requireRole("admin", {
     requestId,
@@ -121,13 +136,14 @@ export async function POST(
   // arquivado, e exigir a coluna aqui derrubaria a reconexão inteira — que é o
   // socorro de quem está com o número fora do ar.
   const { data: sessionRaw } = await queryTolerantToMissingArchived(
-    () => buscar(`id, waha_session_name, status, phone_number, metadata, ${ARCHIVED_AT}`),
-    () => buscar("id, waha_session_name, status, phone_number, metadata"),
+    () => buscar(`id, waha_session_name, status, status_reason, phone_number, metadata, ${ARCHIVED_AT}`),
+    () => buscar("id, waha_session_name, status, status_reason, phone_number, metadata"),
   );
   const session = sessionRaw as {
     id: string;
     waha_session_name: string | null;
     status?: string | null;
+    status_reason?: string | null;
     phone_number?: string | null;
     archived_at?: string | null;
     metadata?: Record<string, unknown> | null;
@@ -160,6 +176,24 @@ export async function POST(
       ),
       422,
       { requestId },
+    );
+  }
+
+  // Número RESTRITO (#5892): reiniciar a sessão não desfaz a restrição, e o
+  // número restrito perde os dispositivos conectados — o clique de socorro é o
+  // que piora o quadro. Recusa ANTES de tocar o transporte; quem confirmou na
+  // tela (`confirmar_restrito: true`) segue o caminho de sempre.
+  const restricao = restricaoQuePedeConfirmacao(session.status_reason, {
+    status: session.status,
+    confirmou: confirmouRestricao,
+    metadata: session.metadata,
+  });
+  if (restricao) {
+    return fail(
+      CODIGO_NUMERO_RESTRITO,
+      t("O WhatsApp restringiu este número para contatos novos: reconectar não desfaz a restrição e pode desconectar o aparelho de novo. Aguarde o prazo terminar."),
+      409,
+      { requestId, details: { ate: restricao.ate, codigo: restricao.codigo } },
     );
   }
 
@@ -371,7 +405,13 @@ export async function POST(
       resourceType: "channel_session",
       resourceId: id,
       requestId,
-      metadata: { waha_session_name: nomeParaOTransporte, force },
+      metadata: {
+        waha_session_name: nomeParaOTransporte,
+        force,
+        // A escolha do operador fica registrada: reconectar um número restrito
+        // é uma decisão dele, e a auditoria é onde ela aparece depois (#5892).
+        ...(confirmouRestricao ? { confirmou_restricao: true } : {}),
+      },
     });
 
     return ok({ id, status: nextStatus, force, restored: restaurando }, { requestId });

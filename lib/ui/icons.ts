@@ -132,6 +132,7 @@ import {
   Store as StoreLucide,
   Sun as SunLucide,
   Tag as TagLucide,
+  ToggleLeft as ToggleLeftLucide,
   Timer as TimerLucide,
   Trash2 as Trash2Lucide,
   TriangleAlert as TriangleAlertLucide,
@@ -310,6 +311,7 @@ export const Lock = /* @__PURE__ */ axisIcon(LockLucide, "Lock");
 export const LockOpen = /* @__PURE__ */ axisIcon(LockOpenLucide, "LockOpen");
 export const Receipt = /* @__PURE__ */ axisIcon(ReceiptLucide, "Receipt");
 export const Tag = /* @__PURE__ */ axisIcon(TagLucide, "Tag");
+export const ToggleLeft = /* @__PURE__ */ axisIcon(ToggleLeftLucide, "ToggleLeft");
 export const Question = /* @__PURE__ */ axisIcon(CircleHelpLucide, "Question");
 export const Keyboard = /* @__PURE__ */ axisIcon(KeyboardLucide, "Keyboard");
 
