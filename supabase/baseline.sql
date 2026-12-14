@@ -90791,7 +90791,7 @@ notify pgrst, 'reload schema';
 -- precisa terminar a atualização e DIZER o que não conseguiu alinhar. Abortar aqui seria trocar
 -- um módulo suspenso por uma atualização interrompida.
 --
--- No `baseline.sql` a chamada aparece DUAS vezes, e as duas são necessárias: antes de
+-- No `baseline.sql` a chamada aparece no bloco da 9651, COLADA antes de
 -- `fn_reaplicar_modulos_instalados()` — para que as tabelas criadas pelo apêndice desta rodada já
 -- estejam no dono certo quando a provisionadora as proteger, NA MESMA passada — e no fim do
 -- arquivo, para fechar o estado do schema depois dos últimos blocos do apêndice.
@@ -97155,6 +97155,10 @@ create policy tenant_isolation_lead_field_proposals_select on public.lead_field_
 -- atualizado. Falha de um módulo NÃO derruba este comando: ele marca o módulo
 -- `suspenso` e a marca se confirma sozinha (o kit aplica sem transação única).
 -- Vem ANTES das proteções e das travas, para que tabela recriada aqui passe por elas.
+-- A varredura de posse fica COLADA aqui (fork Axis): todo bloco de apêndice posterior à 9651 cria
+-- tabela como quem aplica o schema, e a provisionadora abaixo (dona `postgres`) recusaria mexer nela
+-- (`must be owner`), suspendendo o módulo na primeira passada. Bloco novo entra ACIMA deste trecho.
+do $f$ begin perform public.fn_normalizar_posse_do_public(); end $f$;
 do $f$ begin perform public.fn_reaplicar_modulos_instalados(); end $f$;
 
 -- ---- proteção de tabela de organização, depois de toda tabela (migration 0325) ----

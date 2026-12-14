@@ -229,9 +229,24 @@ describe("posse misturada de public não derruba a atualização (#5537)", () =>
     const reaplicar = baseline.indexOf("perform public.fn_reaplicar_modulos_instalados();");
     expect(reaplicar).toBeGreaterThan(-1);
     expect(
+      baseline.lastIndexOf(noFim),
+      "a varredura do fim do arquivo sumiu: sobrou só a que vem antes da reaplicação dos módulos.",
+    ).toBeGreaterThan(reaplicar);
+    expect(
       baseline.indexOf(noApendice),
       "a primeira chamada está DEPOIS da reaplicação dos módulos: a provisionadora já teria " +
         "estourado com `must be owner` antes de a posse ser alinhada.",
     ).toBeLessThan(reaplicar);
+  });
+
+  it("a varredura está COLADA na reaplicação: nenhum bloco de apêndice cabe entre as duas", () => {
+    // "Antes" não basta. A chamada do bloco 9651 também vem antes, mas a tabela criada por um
+    // apêndice posterior a ela (a `channel_comments`, da 9678) nascia do dono de quem aplica e o
+    // módulo `financeiro` era suspenso na primeira passada da atualização.
+    const baseline = readFileSync(join(__dirname, "..", "..", "supabase", "baseline.sql"), "utf8");
+    expect(baseline).toContain(
+      "do $f$ begin perform public.fn_normalizar_posse_do_public(); end $f$;\n" +
+        "do $f$ begin perform public.fn_reaplicar_modulos_instalados(); end $f$;",
+    );
   });
 });
