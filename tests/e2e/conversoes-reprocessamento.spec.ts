@@ -319,6 +319,7 @@ test("regras de etapa da Meta: o evento da página (Lead) se escolhe pela tela, 
     if (e1) throw e1;
 
     await page.goto("/app/settings/conversoes");
+    await abrirGrupo(page, "regras-meta");
     const regra = page.getByTestId(`regra-meta-${stage}`);
     const escolha = regra.getByLabel("Para quem veio pela página do anúncio");
     // A página tem outro "Salvar regras" (o do Google): o botão certo é o do cartão da Meta.
@@ -370,6 +371,7 @@ test("regras de etapa da Meta: o evento da página (Lead) se escolhe pela tela, 
 
     // Recarregar traz a mesma escolha e os mesmos avisos.
     await page.reload();
+    await abrirGrupo(page, "regras-meta");
     await expect(regra).toBeVisible();
     await expect(escolha).toHaveValue("Lead");
     await expect(avisoDeCusto).toBeVisible();
@@ -389,6 +391,7 @@ test("regras de etapa da Meta: o evento da página (Lead) se escolhe pela tela, 
       .poll(async () => (await lerRegra())?.meta_event_da_pagina, { timeout: 15_000 })
       .toBeNull();
     await page.reload();
+    await abrirGrupo(page, "regras-meta");
     await expect(regra).toBeVisible();
     await expect(escolha).toHaveValue("");
     await expect(avisoDeCusto).toHaveCount(0);
