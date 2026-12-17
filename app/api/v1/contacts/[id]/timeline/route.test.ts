@@ -27,7 +27,10 @@ const mocks = vi.hoisted(() => ({
 // abaixo — a fábrica do `vi.mock` sobe para o topo do arquivo e não enxerga a constante.
 vi.mock("@/lib/auth/server", () => ({
   loadAuthUser: async () => ({ idioma: "pt-BR" }),
-  orgAtivaSemPortao: async () => ({ orgId: "bc1e396c-9917-4381-8f43-ad99fba137c2", org_status: "active" }),
+  orgAtivaSemPortao: async () => ({
+    orgId: "bc1e396c-9917-4381-8f43-ad99fba137c2",
+    org_status: "active",
+  }),
 }));
 vi.mock("@/lib/supabase/server", () => ({
   createClient: async () => ({
@@ -88,7 +91,12 @@ const pedido = (id: string, ordered_at: string, numero: string) => ({
   numero,
 });
 
-const eventoSite = (id: string, occurred_at: string, kind = "cadastro", payload: Record<string, unknown> = {}) => ({
+const eventoSite = (
+  id: string,
+  occurred_at: string,
+  kind = "cadastro",
+  payload: Record<string, unknown> = {},
+) => ({
   id,
   organization_id: ORG,
   contact_id: CONTATO,
@@ -246,7 +254,10 @@ describe("GET /contacts/[id]/timeline — pedidos da loja", () => {
 
 describe("GET /contacts/[id]/timeline — eventos do site", () => {
   it("mostra o cadastro na loja de um contato SEM negócio, sem lead", async () => {
-    mocks.tabelas.site_events = { data: [eventoSite("s1", "2026-10-06T14:33:12.123+00:00")], error: null };
+    mocks.tabelas.site_events = {
+      data: [eventoSite("s1", "2026-10-06T14:33:12.123+00:00")],
+      error: null,
+    };
 
     const corpo = (await (await chamar()).json()) as Corpo;
 
@@ -262,11 +273,20 @@ describe("GET /contacts/[id]/timeline — eventos do site", () => {
   });
 
   it("intercala eventos do site, pedidos e atividades pela data", async () => {
-    mocks.tabelas.crm_lead_activities = { data: [atividade("a1", "2026-10-07T10:00:00.000+00:00")], error: null };
-    mocks.tabelas.orders = { data: [pedido("o1", "2026-10-06T14:33:12.123+00:00", "380")], error: null };
+    mocks.tabelas.crm_lead_activities = {
+      data: [atividade("a1", "2026-10-07T10:00:00.000+00:00")],
+      error: null,
+    };
+    mocks.tabelas.orders = {
+      data: [pedido("o1", "2026-10-06T14:33:12.123+00:00", "380")],
+      error: null,
+    };
     mocks.tabelas.site_events = {
       data: [
-        eventoSite("s2", "2026-10-06T18:00:00.000+00:00", "carrinho_abandonado", { total_cents: 100, itens: 1 }),
+        eventoSite("s2", "2026-10-06T18:00:00.000+00:00", "carrinho_abandonado", {
+          total_cents: 100,
+          itens: 1,
+        }),
         eventoSite("s1", "2026-10-05T10:00:00.000+00:00"),
       ],
       error: null,
@@ -280,7 +300,9 @@ describe("GET /contacts/[id]/timeline — eventos do site", () => {
   it("consulta por contato E organização, e só as colunas da tabela", async () => {
     await chamar();
 
-    const filtros = mocks.chamadas.filter((c) => c.tabela === "site_events" && c.op === "eq").map((c) => c.args);
+    const filtros = mocks.chamadas
+      .filter((c) => c.tabela === "site_events" && c.op === "eq")
+      .map((c) => c.args);
     expect(filtros).toContainEqual(["contact_id", CONTATO]);
     expect(filtros).toContainEqual(["organization_id", ORG]);
     const select = mocks.chamadas.find((c) => c.tabela === "site_events" && c.op === "select");
@@ -311,7 +333,10 @@ describe("GET /contacts/[id]/timeline — eventos do site", () => {
 
   it("o cursor da página seguinte também corta os eventos do site", async () => {
     const cursor = Buffer.from(
-      JSON.stringify({ performed_at: "2026-10-05T00:00:00.000+00:00", id: "00000000-0000-4000-8000-000000000000" }),
+      JSON.stringify({
+        performed_at: "2026-10-05T00:00:00.000+00:00",
+        id: "00000000-0000-4000-8000-000000000000",
+      }),
     ).toString("base64url");
 
     await chamar(`?cursor=${cursor}`);
