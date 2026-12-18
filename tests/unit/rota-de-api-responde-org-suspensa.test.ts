@@ -9,6 +9,7 @@
  * `forbidden_tenant`, corpo vazio).
  */
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { NextRequest } from "next/server";
 
 import type { ActiveOrg, AuthUser } from "@/lib/auth/types";
 
@@ -40,7 +41,7 @@ const ROTAS: Array<[string, () => Promise<Response>]> = [
   ["conversations", async () => (await import("@/app/api/v1/conversations/route")).GET(
     new Request("http://x/api/v1/conversations") as never)],
   ["channel-sessions", async () => (await import("@/app/api/v1/channel-sessions/route")).GET(
-    new Request("http://x/api/v1/channel-sessions") as never)],
+    new NextRequest("http://x/api/v1/channel-sessions"))],
   ["mcp/tools", async () => (await import("@/app/api/v1/mcp/tools/route")).GET(
     new Request("http://x/api/v1/mcp/tools") as never)],
   ["voice/sessions/status", async () => (await import("@/app/api/v1/voice/sessions/status/route")).GET(

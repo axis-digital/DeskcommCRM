@@ -18,6 +18,7 @@ import { Switch } from "@/components/ui/switch";
 import { EVENTOS_DE_VENDA_DO_GA4, type EventoDeVendaGa4 } from "@/lib/conversoes/regras-ga4";
 import { traduzir } from "@/lib/i18n/dicionario";
 import type { Idioma } from "@/lib/i18n/idiomas";
+import { DicaDeAjuda } from "./_dica";
 
 /** Mesmo formato que `lerEstadoDaConexaoGa4` devolve; nunca traz o secret em claro. */
 export interface EstadoDaConexaoGa4 {
@@ -134,11 +135,16 @@ export function FormularioDoGa4({
                 "Loja ou funil de pedidos? Escolha Compra (purchase): a venda entra nos relatórios de e-commerce do GA4.",
               )}
         </p>
-        <p className="text-xs text-muted-foreground">
-          {t(
-            "Funil com objetivo decide sozinho: produtos enviam Compra (purchase); serviços, contatos e agenda enviam Lead convertido. Esta escolha vale para funil sem objetivo.",
-          )}
-        </p>
+        <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
+          {t("Funis com objetivo escolhem o evento sozinhos.")}
+          <DicaDeAjuda rotulo={t("Mais detalhes")}>
+            <p>
+              {t(
+                "Funil com objetivo decide sozinho: produtos enviam Compra (purchase); serviços, contatos e agenda enviam Lead convertido. Esta escolha vale para funil sem objetivo.",
+              )}
+            </p>
+          </DicaDeAjuda>
+        </div>
       </div>
 
       <div className="flex items-center gap-2">

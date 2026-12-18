@@ -21,6 +21,7 @@ import {
   type Atendimento,
   type EstadoAtendimento,
 } from "@/lib/atendimentos/contratos";
+import { montarPatchDoFormulario } from "@/lib/atendimentos/patch-do-formulario";
 import { resolveLeadOwner } from "@/lib/kanban/owner";
 import { termoSemAcento } from "@/lib/inbox/termo-de-busca";
 import { Button } from "@/components/ui/button";
@@ -84,13 +85,13 @@ function FichaDoAtendimento({ item, podeEditar, podeAtribuir }: {
     setErro(null);
     setAviso(null);
     try {
-      await apiClient.patch(`/api/v1/crm/atendimentos/${lead.id}`, {
-        expected_revision: demanda?.revision ?? 0,
+      await apiClient.patch(`/api/v1/crm/atendimentos/${lead.id}`, montarPatchDoFormulario({
+        revisao: demanda?.revision ?? 0,
         estado,
-        proximo_passo: passo.trim() || null,
-        proximo_passo_em: dataUTC(retorno),
-        prazo_em: dataUTC(prazo),
-      });
+        proximoPasso: passo,
+        proximoPassoEm: dataUTC(retorno),
+        prazoEm: dataUTC(prazo),
+      }));
       setAviso(t("Atendimento atualizado."));
       void qc.invalidateQueries({ queryKey: CHAVE });
       void qc.invalidateQueries({ queryKey: ["timeline", lead.id] });

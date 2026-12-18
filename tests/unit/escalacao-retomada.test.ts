@@ -74,6 +74,13 @@ interface CenarioBanco {
    * como o Postgres faria.
    */
   marcaNaEscrita?: boolean;
+  /**
+   * Sinal humano DEPOIS do corte do cron, como está na hora da escrita (cron
+   * handoff-devolucao): `fn_conversation_return_to_ai` responde `false`.
+   */
+  respostaDepoisDoCorte?: boolean;
+  /** Erro de banco na devolução por prazo vencido. */
+  erroNaDevolucaoPorPrazo?: { message: string };
 }
 
 /**
@@ -154,6 +161,12 @@ function fazerSupabase(cenario: CenarioBanco, cap: Captura) {
       cap.rpc.push({ fn, args });
       if (fn === "emit_event") {
         return Promise.resolve({ data: null, error: cenario.erroDoEmitEvent ?? null });
+      }
+      if (fn === "fn_conversation_return_to_ai") {
+        if (cenario.erroNaDevolucaoPorPrazo) {
+          return Promise.resolve({ data: null, error: cenario.erroNaDevolucaoPorPrazo });
+        }
+        return Promise.resolve({ data: cenario.respostaDepoisDoCorte !== true, error: null });
       }
       return Promise.resolve({ data: [{ id: CONV }], error: null });
     },
@@ -479,6 +492,96 @@ describe("devolver o atendimento ao agente", () => {
       tabela: "contacts",
       valores: { force_human: false },
     });
+  });
+
+  /**
+   * O CRON DECIDE SOBRE UMA LEITURA ANTIGA (cron `handoff-devolucao`).
+   *
+   * Entre a varredura e a escrita o atendente pode responder sem trocar de dono,
+   * e a resposta pela tela só carimba a conversa depois do provedor. O corte vai
+   * para DENTRO da transação que solta o dono e devolve o comando
+   * (`fn_conversation_return_to_ai`, migration 9698). O que ela confere é provado
+   * em `tests/invariants/handoff-devolucao-confere-resposta-em-voo.test.ts`; aqui,
+   * o que a função do app faz com cada resposta dela.
+   */
+  const CORTE = "2026-08-04T12:00:00.000Z";
+  async function retomarPeloCron(cenario: CenarioBanco, cap: Captura) {
+    return devolverAtendimentoAoAgente(
+      {
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        supabase: fazerSupabase(cenario, cap) as any,
+        organizationId: ORG,
+        actor: { type: "webhook_source", id: "cron:handoff-devolucao" } as Actor,
+        requestId: "req-1",
+      },
+      {
+        conversationId: CONV,
+        origem: { automatica: { minutos: 60 } },
+        expectedAssignee: (cenario.conversa?.assigned_to_user_id ?? null) as string | null,
+        semSinalHumanoDesde: CORTE,
+      },
+    );
+  }
+
+  const semDono = () => conversaPassadaAHumano({ assigned_to_user_id: null, assignee_kind: null });
+
+  it.each([
+    ["com dono", undefined, ATENDENTE],
+    ["sem dono", semDono(), null],
+  ])("cron, conversa %s: uma escrita só, com o dono lido, o corte e a marca", async (_nome, conversa, dono) => {
+    const cap = novaCaptura();
+    const res = await retomarPeloCron(cenarioComAtendimentoHumano(conversa ? { conversa } : {}), cap);
+    expect(res.ok).toBe(true);
+    expect(cap.rpc.filter((r) => r.fn.startsWith("fn_conversation_"))).toEqual([
+      {
+        fn: "fn_conversation_return_to_ai",
+        args: {
+          p_organization_id: ORG,
+          p_conversation_id: CONV,
+          p_expected_assignee: dono,
+          p_sem_sinal_humano_desde: CORTE,
+          p_retomada: { em: expect.any(String), por: "automatica" },
+        },
+      },
+    ]);
+    // A segunda escrita na conversa é a janela que a função fecha.
+    expect(cap.updates.filter((u) => u.tabela === "conversations")).toEqual([]);
+    expect(cap.rpc.some((r) => r.fn === "emit_event")).toBe(true);
+  });
+
+  it.each([
+    ["com dono", undefined],
+    ["sem dono", semDono()],
+  ])("cron, conversa %s: sinal humano depois do corte → nada volta à IA, conflito SEM detalhe", async (_nome, conversa) => {
+    const cap = novaCaptura();
+    const res = await retomarPeloCron(
+      cenarioComAtendimentoHumano({
+        ...(conversa ? { conversa } : {}),
+        respostaDepoisDoCorte: true,
+        contato: { id: CONTATO, ai_opt_out: false, force_human: true },
+      }),
+      cap,
+    );
+    expect(res).toEqual({ ok: false, erro: "assignment_conflict" });
+    expect(cap.updates.filter((u) => u.tabela === "conversations")).toEqual([]);
+    expect(cap.rpc.some((r) => r.fn === "emit_event")).toBe(false);
+    expect(cap.updates.filter((u) => u.tabela === "contacts")).toEqual([
+      { tabela: "contacts", valores: { force_human: false } },
+      { tabela: "contacts", valores: { force_human: true } },
+    ]);
+  });
+
+  it("cron: erro de banco na devolução volta COM detalhe e restaura a trava", async () => {
+    const cap = novaCaptura();
+    const res = await retomarPeloCron(
+      cenarioComAtendimentoHumano({
+        erroNaDevolucaoPorPrazo: { message: "deadlock detected" },
+        contato: { id: CONTATO, ai_opt_out: false, force_human: true },
+      }),
+      cap,
+    );
+    expect(res).toEqual({ ok: false, erro: "assignment_conflict", detalhe: "deadlock detected" });
+    expect(cap.updates.at(-1)).toEqual({ tabela: "contacts", valores: { force_human: true } });
   });
 
   it("é idempotente: repetir com a conversa já no agente segue devolvendo ok", async () => {

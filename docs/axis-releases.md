@@ -79,6 +79,8 @@ a release trouxe migration, o retorno do schema é restaurar o dump do passo 2 (
 | 2026-11-06 | `1.94.1` (CI, por digest) | `4483e76f0` | app `407966240bd2…`, worker `652f8a668f04…`, scheduler `e3daafb92159…` (completos na tabela "Release 0") | nenhuma (mesmo commit e mesmo schema) | `deskcomm-{app,worker,scheduler}:axis-rollback-20261106` e o dump `baseline-20261106-0203.dump` |
 | 2026-11-30 | `main` (CI, por digest), `APP_VERSION=b15cf49` | `b15cf491c6` (PR #80) | app `0aa31b324d8b…`, worker `3d7752b82726…`, scheduler `e446f7052ec1…` (completos na seção "Promoção de 2026-11-30") | nenhuma (`supabase/migrations` e os arquivos de compose iguais entre `917a073` e `b15cf491c6`) | `deskcomm-{app,worker,scheduler}:axis-rollback-20261130` e o override anterior em `/root/backups/deskcomm/` |
 
+| 2026-12-04 | `main` (CI, por digest), `APP_VERSION=f07718b` | `f07718bd4d` (PR #90, upstream v1.133.0) | app `7414a0a4a3f3…`, worker `b7d2b40db14d…`, scheduler `11c142e56dbd…` (completos na seção "Promoção de 2026-12-04") | 48 (via `baseline.sql`, `reaplicar_baseline` do kit) | `pins.immediately-before.yml` e o dump `predeploy-final.dump` em `/root/backups/deskcomm/main1204-20261204/` |
+
 A tabela não tem linha da promoção que antecedeu a de 2026-11-30 (produção rodava `917a073`, o merge do upstream
 de 26/11; app `90d089b6b085…`, worker `745873df0d68…`, scheduler `7c22887d8bc1…`, lidos do cabeçalho do override
 que foi trocado). Ela foi feita sem registro aqui.
@@ -137,6 +139,40 @@ mesmos arquivos de compose. Esta troca não alterou o banco.
 
 Atenção para a próxima promoção: os arquivos-base do compose de produção vêm de um diretório de deployment
 (`/root/orca/deployments/...`), não do clone. Se esse diretório for removido, o `up` deixa de resolver.
+
+### Promoção de 2026-12-04 (produção)
+
+Merge do upstream v1.133.0 (PR #90, `merge/upstream-2026-12-04`, substitui o #85) mais a correção do cabeçalho da
+página do agente a 320 px (`579ba24521`, linha em [`axis-fork.md`](axis-fork.md)), levado à produção **sem passar
+pelo staging**, por decisão do dono ("pode subir em produção"); o staging seguia em `4c41314` (v1.130.0). A produção
+rodava `b15cf49`: **1249 commits atrás e 48 migrations novas**. Executada pelo agente (Claude) com o script
+`/root/orca/deployments/deskcomm-main1204-20261204/deploy.sh`, adaptado do de 25/11.
+
+| Passo | Resultado medido |
+|---|---|
+| Entrada | PR #90 com todos os checks obrigatórios verdes e merge `f07718bd4d91bfbc3062e86212c1a25aa66c22e0`; `ci`, `e2e`, `perf` e a publicação no GHCR da própria `main` em `success`. As etiquetas `org.opencontainers.image.revision` das três imagens puxadas dão esse SHA |
+| Digests | app `sha256:7414a0a4a3f3fd97c7167b20e3032c8be90a947f9ad0211bf8380948dbad7f70`, worker `sha256:b7d2b40db14d1c870d22aa910f5cb116b41b45249323f8fc58e8b5eba91c7442`, scheduler `sha256:11c142e56dbda22e127f4c069613e5e4569b0565a05687e9b53e441b028a7818` |
+| Ensaio (sem tocar produção) | dump lógico completo COM comentários (441 MB, 304 tabelas) restaurado num `supabase/postgres:17.6.1.136` efêmero e sem rede: só 10 erros `role "…" does not exist`, contagens centrais iguais (`messages` 1 linha a menos no restaurado, o sentido esperado); `reaplicar_baseline` do kit sem erro inesperado e contagens e integridade intactas |
+| Ponto de volta | `/root/backups/deskcomm/main1204-20261204/`: `pins.immediately-before.yml` (pins anteriores), `predeploy-final.dump` (dump tirado com os escritores pausados) e `database-complete.dump` (do ensaio). **Não** foram criadas tags `axis-rollback-20261204`: as imagens anteriores seguem no host pelos digests da promoção de 2026-11-30 |
+| Composição | `-p deskcommcrm`, `docker-compose.prod.yml` e `docker-compose.single-server.yml` **do snapshot do deploy novo** (`source-<sha>/`) mais `docker-compose.axis.yml` e `docker-compose.prod-ci.yml` com os pins novos; o rollback automático do script usa o snapshot do deploy que estava no ar, não o clone |
+| Execução | página de manutenção, pausa de `scheduler`/`worker`/`app` e dos clientes do Supabase (`rest`, `realtime`, `studio`), dump pré-DDL, baseline, conferências, `up -d --no-deps app worker scheduler`, saúde pública. Manutenção de 19:48:48Z a 19:50:46Z (1min58s) |
+| Conferências do schema | `tenant_tables_without_rls`, `stage_integrity_violations`, `lead_integrity_violations` e `invalid_indexes` = 0; diferença de contagens centrais antes/depois do baseline vazia |
+| Saúde | os três `healthy`; `APP_VERSION=f07718b`; `/` 200, `/app` 307, `/api/v1/health` `healthy` com versão `f07718b`; 0 linhas com `error`/`fatal` nos 3 minutos seguintes nos logs de `app`, `worker` e `scheduler` |
+
+O que **não** foi provado: login por navegador depois do deploy (só `curl`), envio de mensagem real pelo WhatsApp,
+comportamento sob tráfego, e se o WAHA reenviou o que chegou durante os ~2 minutos de manutenção (os webhooks de
+entrada ficaram recusados nesse intervalo). A v1.133.0 nunca passou pelo staging.
+
+**Para voltar:** restaurar `pins.immediately-before.yml` sobre `/root/projects/DeskcommCRM/docker-compose.prod-ci.yml`
+e repetir o `up -d --no-deps app worker scheduler` com os compose do snapshot
+`/root/orca/deployments/deskcomm-pr75-20261125/source-917a0738cd8c3d0ff58ae1f24db6078407dcc7ca/`. O baseline só
+avança: as imagens antigas sobre o schema novo **não foram testadas**; para voltar o banco, restaurar
+`predeploy-final.dump` (`pg_restore`, manual e com a escrita parada).
+
+Duas lições do ensaio: num Postgres efêmero de imagem Supabase, esperar o log `init process complete` e
+`pg_cron scheduler started` antes do `pg_restore` (o `pg_isready` passa contra o servidor temporário do init, que
+desliga e derruba o restore); e o `dc_before` do script de rollback precisa apontar para o snapshot do deploy **no ar**
+(`config_files` do container), nunca para um checkout que esteja em outra branch ou sujo.
 
 ## Staging
 
@@ -322,3 +358,69 @@ exercitada.
 
 Comandos para re-medir: `gh api repos/axis-digital/DeskcommCRM/releases/latest` (404 = sem Release) e, no banco,
 `select latest_version, compare_failed, off_release, agent_last_seen_at from public.system_version`.
+
+## Produção `2443e97a68` — upstream v1.143.0 e conferência de mensagens (2026-12-10)
+
+Deploy autorizado pelo dono e executado a partir de
+`/root/orca/deployments/deskcomm-main1210-2443e97a68/deploy.sh`. CI, E2E, perf e publicação das
+imagens desse SHA estavam verdes; ensaio anterior `REHEARSAL_OK`; preflight revalidado.
+O caminho do compose anterior no script foi corrigido para a pasta `main1209` antes de iniciar.
+
+- Manutenção: **20:52:24–20:54:24 UTC** (17:52:24–17:54:24 em Fortaleza), 120 segundos; `DEPLOY_OK`.
+- App, worker e scheduler: revision `2443e97a687387369627ba82f566cc45820583b4`, todos `healthy`, sem reinícios.
+- Backup fresco: `/root/backups/deskcomm/main1210-2443e97a68/predeploy-final.dump` (432 MiB).
+  Baseline aplicado, contagens centrais preservadas, quatro verificações de integridade em zero e três triggers presentes.
+- Saúde pública: versão `1.143.0`, Supabase/Redis/WAHA `ok`; `/` 200 e `/app` 307.
+  Login provado por Chromium em 1440 e 400 px: botão Entrar visível, sem erro de página, HTTP ≥400 ou overflow.
+  Capturas versionadas: `evidence/deploy-conferencia-20261210/login-desktop.png` e
+  `evidence/deploy-conferencia-20261210/login-celular.png`. Resultado bruto `smoke.json` na pasta operacional do deploy.
+- O checkout limpo `/root/worktrees/deskcomm-agente-main` foi alinhado ao SHA implantado.
+
+**Pendência identificada na primeira rodada:** a nova conferência automática retorna `PGRST201`:
+o PostgREST considera `organizations(status)` ambíguo na consulta de `channel_sessions`.
+A operação permanece saudável, mas essa rotina ainda não recupera mensagens.
+A consulta `organizations:organization_id(status)` foi provada por leitura com `limit=0` (HTTP 200,
+contra HTTP 300 da consulta anterior), sem recuperar conteúdo de mensagens.
+Hotfix preparado localmente em `fix/conferencia-relacao-organizacao`; publicar, mesclar e promover
+são os próximos passos. Não há alteração de schema nesse hotfix.
+
+## Produção `17c19817ad` — upstream v1.148.0 e revisão dos atendimentos não comerciais (2026-12-14)
+
+Deploy autorizado pelo dono e executado a partir de
+`/root/orca/deployments/deskcomm-main1214-17c19817ad/deploy.sh`. Antes: `e4fc8dc71a` (v1.143.0) nos
+três serviços. A v1.144.0 (PR #105) tinha sido ensaiada em 11/12, sem registro de execução; este
+deploy leva a produção da v1.143.0 direto à v1.148.0, com 31 migrations novas.
+
+Entrou: PR #105 (upstream v1.144.0), PR #106 (página de Conversões em seções), PR #107 (upstream
+v1.148.0) e PR #108 (correções da revisão dos atendimentos não comerciais, migration 9912).
+
+- Manutenção: **17:28:22–17:30:52 UTC** (14:28:22–14:30:52 em Fortaleza), 150 segundos; `DEPLOY_OK`.
+- App, worker e scheduler: revision `17c19817ada3a32fc24ccf4a1acbcd92e00348ef`, todos `healthy`.
+- Imagens: app `sha256:9e3bd9c9b191bca1f581c1b1f91aca0f06c6a3759a0ae37402c7663295aad596`,
+  worker `sha256:6ae47380b80af8ff0f557704816a3181358eb862bd8626d855532ee8ebd17901`,
+  scheduler `sha256:ea772f982929b5e0b94af5b6d5ddc2df388e228c5e5b7d2ec84f98e649928f8a`.
+- CI da `main`: a primeira execução falhou em `invariants-majors (15)`, no teste de desempenho
+  `metricas-cortam-pela-janela` (42 ms contra 38 ms). Os jobs que falharam foram reexecutados e o
+  ensaio só rodou com o CI verde.
+- Ensaio em cópia da produção (Postgres sem rede): `REHEARSAL_OK`, restore sem erro, contagens
+  centrais iguais, integridade em zero, nenhum módulo suspenso, objetos da 9912 e da v1.148.0 presentes.
+- Backup fresco: `/root/backups/deskcomm/main1214-17c19817ad/predeploy-final.dump`.
+  Contagens centrais preservadas depois do baseline.
+- Saúde pública: versão `1.148.0`, Supabase/Redis/WAHA `ok`; `/` 200 e `/app` 307. Nos três minutos
+  seguintes, nenhum `error` ou `PGRST201` no app e nenhum `FALHOU` no scheduler. Sem prova de tela
+  e sem acompanhamento da primeira hora.
+- A primeira chamada pública de saúde estourou 20 s; a tentativa seguinte passou.
+
+**Como voltar as imagens:** os pins anteriores estão em `pins.immediately-before.yml`, na pasta do
+backup, e o compose anterior em `/root/orca/deployments/deskcomm-card-conexao-20261211/`. A imagem
+antiga rodando sobre o schema novo **não foi ensaiada**, nem a restauração do dump sobre a produção.
+
+**Pendências do kit de deploy:**
+
+- O `deploy.sh` volta os pins a partir de `pins.immediately-before.yml`, mas não grava esse arquivo:
+  uma falha no meio do deploy não voltaria as imagens sozinha. O arquivo foi copiado de
+  `pins.before.yml` depois do deploy (o preflight tinha conferido que eram os pins em uso). O próximo
+  kit precisa gravá-lo antes de parar o CRM.
+- O baseline ainda precisa de uma segunda passada: a 1ª suspende o módulo financeiro por posse de
+  `channel_comments`. A correção é chamar `fn_normalizar_posse_do_public()` imediatamente antes de
+  `fn_reaplicar_modulos_instalados()` no `baseline.sql` (PR próprio, com `pnpm test:db`).

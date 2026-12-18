@@ -37,6 +37,7 @@ import { createAdminClient } from "@/lib/supabase/admin";
 import { sincronizarRecebimentoDeGrupos } from "@/lib/grupos/sincronizar-filtro";
 import { createClient } from "@/lib/supabase/server";
 import { getWahaClient } from "@/lib/waha/client";
+import { logger } from "@/lib/logger";
 import { encryptWebhookSecret } from "@/lib/webhooks/secrets";
 
 // `orgAtivaDaApi` REAL (sobre o `orgAtivaSemPortao` mockado): é ela que decide o 403 da org suspensa.
@@ -52,13 +53,18 @@ vi.mock("@/lib/auth/server", () => ({
 }));
 vi.mock("@/lib/supabase/server", () => ({ createClient: vi.fn() }));
 vi.mock("@/lib/supabase/admin", () => ({ createAdminClient: vi.fn() }));
-vi.mock("@/lib/grupos/sincronizar-filtro", () => ({ sincronizarRecebimentoDeGrupos: vi.fn(async () => "sincronizado") }));
+vi.mock("@/lib/grupos/sincronizar-filtro", () => ({
+  sincronizarRecebimentoDeGrupos: vi.fn(async () => "sincronizado"),
+}));
 vi.mock("@/lib/audit", () => ({ audit: vi.fn(async () => undefined) }));
 vi.mock("@/lib/webhooks/secrets", () => ({ encryptWebhookSecret: vi.fn() }));
 vi.mock("@/lib/channels/meta/validate-credentials", () => ({ validateMetaCredentials: vi.fn() }));
-vi.mock("@/lib/waha/client", () => ({
+vi.mock("@/lib/waha/client", async (original) => ({
+  ...(await original<Record<string, unknown>>()),
   getWahaClient: vi.fn(),
-  wahaFriendlyError: (m: string) => m,
+}));
+vi.mock("@/lib/logger", () => ({
+  logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() },
 }));
 
 const ORG = "22222222-2222-4222-8222-222222222222";
@@ -92,7 +98,7 @@ interface DbOpts {
    */
   semColunaArquivada?: boolean;
   /** Erro do banco na n-ésima escrita (1-based), como o PostgREST devolveria. */
-  writeError?: (n: number) => { code?: string; message: string } | null;
+  writeError?: (n: number) => { code?: string; message?: string; status?: number } | null;
 }
 
 function canalOficial(over: Linha = {}): Linha {
@@ -127,7 +133,7 @@ function canalQr(over: Linha = {}): Linha {
 
 const SEM_COLUNA_LEITURA = {
   code: "42703",
-  message: 'column channel_sessions_1.archived_at does not exist',
+  message: "column channel_sessions_1.archived_at does not exist",
 };
 const SEM_COLUNA_ESCRITA = {
   code: "PGRST204",
@@ -161,7 +167,8 @@ function makeDb(opts: DbOpts = {}): Registro {
       return this;
     }
     in(col: string, val: unknown[]): this {
-      this.filtros.push([col, val]); return this;
+      this.filtros.push([col, val]);
+      return this;
     }
     is(col: string, val: unknown): this {
       this.filtros.push([col, val]);
@@ -191,26 +198,28 @@ function makeDb(opts: DbOpts = {}): Registro {
       if (opts.semColunaArquivada !== true) return null;
       if (this.op === "select") {
         const citada =
-          this.colunas.includes("archived_at") ||
-          this.filtros.some(([c]) => c === "archived_at");
+          this.colunas.includes("archived_at") || this.filtros.some(([c]) => c === "archived_at");
         return citada ? SEM_COLUNA_LEITURA : null;
       }
       return this.patch && "archived_at" in this.patch ? SEM_COLUNA_ESCRITA : null;
     }
 
     private casam(): Linha[] {
-      return linhas.filter((l) =>
-        this.filtros.every(([c, v]) => Array.isArray(v) ? v.includes(l[c]) : (l[c] ?? null) === v)
-        && this.negados.every(([c, v]) => (l[c] ?? null) !== v));
+      return linhas.filter(
+        (l) =>
+          this.filtros.every(([c, v]) =>
+            Array.isArray(v) ? v.includes(l[c]) : (l[c] ?? null) === v,
+          ) && this.negados.every(([c, v]) => (l[c] ?? null) !== v),
+      );
     }
 
-    private executar(): { data: unknown; error: unknown } {
+    private executar(): { data: unknown; error: unknown; status?: number } {
       const ausente = this.semColuna();
 
       if (this.op === "select") {
-        if (ausente) return { data: null, error: ausente };
+        if (ausente) return { data: null, error: ausente, status: 400 };
         const achadas = this.casam();
-        return { data: this.unica ? (achadas[0] ?? null) : achadas, error: null };
+        return { data: this.unica ? (achadas[0] ?? null) : achadas, error: null, status: 200 };
       }
 
       nEscritas += 1;
@@ -221,24 +230,25 @@ function makeDb(opts: DbOpts = {}): Registro {
         patch: this.patch ?? {},
         recusada: erro !== null,
       });
-      if (erro) return { data: null, error: erro };
+      if (erro) return { data: null, error: erro, status: (erro as { status?: number }).status };
 
       if (this.op === "insert") {
         const nova = { id: "canal-novo", ...(this.patch ?? {}) };
         linhas.push(nova);
-        return { data: nova, error: null };
+        return { data: nova, error: null, status: 201 };
       }
       // As linhas casam ANTES do patch: aplicar primeiro mudaria o que casa.
       const casadas = this.casam();
       for (const l of casadas) Object.assign(l, this.patch);
       // `update().select()` devolve as linhas afetadas, como o PostgREST. Sem
       // `select()`, nada — é o que os chamadores antigos esperam.
-      if (!this.colunas) return { data: null, error: null };
-      return { data: this.unica ? (casadas[0] ?? null) : casadas, error: null };
+      if (!this.colunas) return { data: null, error: null, status: 204 };
+      return { data: this.unica ? (casadas[0] ?? null) : casadas, error: null, status: 200 };
     }
 
     then<R1 = unknown, R2 = never>(
-      onOk?: ((v: { data: unknown; error: unknown }) => R1 | PromiseLike<R1>) | null,
+      onOk?:
+        ((v: { data: unknown; error: unknown; status?: number }) => R1 | PromiseLike<R1>) | null,
       onErr?: ((r: unknown) => R2 | PromiseLike<R2>) | null,
     ): PromiseLike<R1 | R2> {
       return Promise.resolve(this.executar()).then(onOk, onErr);
@@ -248,16 +258,27 @@ function makeDb(opts: DbOpts = {}): Registro {
   const client = {
     rpc: async (fn: string, args: Linha) => {
       if (fn === "fn_reserve_channel_connection") {
-        let channel = linhas.find(l => l.organization_id === args.p_org && l.waha_session_name === NOME_SESSAO);
+        let channel = linhas.find(
+          (l) => l.organization_id === args.p_org && l.waha_session_name === NOME_SESSAO,
+        );
         if (!channel) {
-          channel = canalQr({ id: CANAL, status: "STARTING", phone_number: null }); linhas.push(channel);
-          registro.escritas.push({ tipo: "insert", table: "channel_sessions", patch: channel, recusada: false });
+          channel = canalQr({ id: CANAL, status: "STARTING", phone_number: null });
+          linhas.push(channel);
+          registro.escritas.push({
+            tipo: "insert",
+            table: "channel_sessions",
+            patch: channel,
+            recusada: false,
+          });
         }
-        return { data: { replay: false, channel: { ...channel }, receipt_id: CANAL, lease_token: USER }, error: null };
+        return {
+          data: { replay: false, channel: { ...channel }, receipt_id: CANAL, lease_token: USER },
+          error: null,
+        };
       }
       if (fn === "fn_finish_channel_connection") {
         if (args.p_status === "remote_created") return { data: {}, error: null };
-        const channel = linhas.find(l => l.organization_id === args.p_org && l.id === CANAL);
+        const channel = linhas.find((l) => l.organization_id === args.p_org && l.id === CANAL);
         if (!channel) return { data: null, error: { message: "missing" } };
         if (channel.archived_at) channel.phone_number = null;
         Object.assign(channel, { status: args.p_status, archived_at: null });
@@ -296,7 +317,10 @@ function authOk(): void {
 
 function transporteOk() {
   const cliente = {
-    createSession: vi.fn(async (name: string) => ({ created: false, session: { name, status: "STOPPED" } })),
+    createSession: vi.fn(async (name: string) => ({
+      created: false,
+      session: { name, status: "STOPPED" },
+    })),
     startExistingSession: vi.fn(async (name: string) => ({ name, status: "STARTING" })),
     stopSession: vi.fn(async () => undefined),
     logoutSession: vi.fn(async () => undefined),
@@ -438,7 +462,11 @@ describe("gravarCanalOficial — o metadataExtra também vale na reconexão (#40
 
   it("⭐ reconexão mescla as chaves novas sobre as que o canal já tinha", async () => {
     const db = makeDb({
-      sessions: [canalOficial({ metadata: { ai_gate: "pre_go_live", meta_registro_pin_cifrado: "pin-velho" } })],
+      sessions: [
+        canalOficial({
+          metadata: { ai_gate: "pre_go_live", meta_registro_pin_cifrado: "pin-velho" },
+        }),
+      ],
     });
     expect((await gravar({ meta_coexistencia: true })).status).toBe(200);
     expect(db.linhas[0]?.metadata).toEqual({
@@ -529,6 +557,109 @@ describe("POST /api/v1/channel-sessions/[id]/reconnect — canal excluído não 
     expect(db.linhas[0]?.status).toBe("STARTING");
   });
 
+  it("restaurar explicitamente recupera a mesma linha e a política antes do QR", async () => {
+    authOk();
+    const metadata = { guardar_historico: true, ai_gate: "allowlist" };
+    const db = makeDb({ sessions: [canalQr({ archived_at: ARQUIVADO_EM, metadata })] });
+    const waha = transporteOk();
+    waha.stopSession.mockImplementationOnce(async () => {
+      const geracao = (db.linhas[0]?.metadata as Record<string, unknown>)?.transporte_geracao_em;
+      expect(typeof geracao).toBe("string");
+      expect(Number.isFinite(Date.parse(geracao as string))).toBe(true);
+    });
+    const { POST } = await import("@/app/api/v1/channel-sessions/[id]/reconnect/route");
+    const res = await POST(
+      new NextRequest(`http://localhost/api/v1/channel-sessions/${CANAL}/reconnect`, {
+        method: "POST",
+        body: JSON.stringify({ restore: true }),
+      }),
+      ctx(),
+    );
+    expect(res.status).toBe(200);
+    expect(db.linhas[0]?.id).toBe(CANAL);
+    expect(db.linhas[0]?.archived_at).toBeNull();
+    expect(db.linhas[0]?.metadata).toMatchObject(metadata);
+    expect(waha.startSession).toHaveBeenCalledWith(NOME_SESSAO, { guardarHistorico: true });
+    expect(vi.mocked(sincronizarRecebimentoDeGrupos).mock.invocationCallOrder[0]).toBeLessThan(
+      waha.startSession.mock.invocationCallOrder[0]!,
+    );
+    expect(waha.logoutSession).not.toHaveBeenCalled();
+    expect(audit).toHaveBeenCalledWith(
+      expect.objectContaining({ action: "channel.reactivated", resourceId: CANAL }),
+    );
+  });
+
+  it("repetir restauração pendente não renova o piso da geração do transporte", async () => {
+    authOk();
+    const geracao = "2026-12-01T10:00:00.000Z";
+    const db = makeDb({
+      sessions: [
+        canalQr({
+          status: "FAILED",
+          metadata: {
+            guardar_historico: true,
+            identidade_config_pendente: true,
+            transporte_geracao_em: geracao,
+          },
+        }),
+      ],
+    });
+    transporteOk();
+    const { POST } = await import("@/app/api/v1/channel-sessions/[id]/reconnect/route");
+    const res = await POST(
+      new NextRequest(`http://localhost/api/v1/channel-sessions/${CANAL}/reconnect`, {
+        method: "POST",
+        body: JSON.stringify({ restore: true }),
+      }),
+      ctx(),
+    );
+    expect(res.status).toBe(200);
+    expect(db.linhas[0]?.metadata).toMatchObject({ transporte_geracao_em: geracao });
+  });
+
+  it("pareamento forçado renova a geração antes de descartar a credencial", async () => {
+    authOk();
+    const anterior = "2026-12-01T10:00:00.000Z";
+    const db = makeDb({ sessions: [canalQr({ metadata: { transporte_geracao_em: anterior, ai_gate: "allowlist" } })] });
+    const waha = transporteOk();
+    waha.logoutSession.mockImplementationOnce(async () => {
+      const meta = db.linhas[0]?.metadata as Record<string, unknown>;
+      expect(Date.parse(meta.transporte_geracao_em as string)).toBeGreaterThan(Date.parse(anterior));
+      expect(meta.ai_gate).toBe("allowlist");
+    });
+    const { POST } = await import("@/app/api/v1/channel-sessions/[id]/reconnect/route");
+    const res = await POST(new NextRequest(`http://localhost/api/v1/channel-sessions/${CANAL}/reconnect`, {
+      method: "POST", body: JSON.stringify({ force: true }),
+    }), ctx());
+    expect(res.status).toBe(200);
+    expect(waha.logoutSession).toHaveBeenCalledOnce();
+    expect(db.linhas[0]?.phone_number).toBe("+5531999998888");
+  });
+
+  it("restaurar sem confirmar grupos mantém a pendência e não libera o QR", async () => {
+    authOk();
+    const db = makeDb({
+      sessions: [canalQr({ archived_at: ARQUIVADO_EM, metadata: { guardar_historico: true } })],
+    });
+    const waha = transporteOk();
+    vi.mocked(sincronizarRecebimentoDeGrupos).mockResolvedValueOnce("nao_confirmado");
+    const { POST } = await import("@/app/api/v1/channel-sessions/[id]/reconnect/route");
+    const res = await POST(
+      new NextRequest(`http://localhost/api/v1/channel-sessions/${CANAL}/reconnect`, {
+        method: "POST",
+        body: JSON.stringify({ restore: true }),
+      }),
+      ctx(),
+    );
+    expect(res.status).toBe(503);
+    expect((await res.json()).error.code).toBe("connection_configuration_pending");
+    expect(db.linhas[0]?.metadata).toMatchObject({
+      guardar_historico: true,
+      identidade_config_pendente: true,
+    });
+    expect(waha.startSession).not.toHaveBeenCalled();
+  });
+
   it("⭐ sem vaga no plano para reviver a linha sem número → 409 plan_limit_reached, transporte intocado (9036)", async () => {
     authOk();
     const db = makeDb({ sessions: [canalQr({ status: "FAILED", phone_number: null })] });
@@ -567,8 +698,9 @@ describe("POST /api/v1/channel-sessions/[id]/reconnect — canal excluído não 
       expect.any(Function),
       expect.objectContaining({ organizationId: ORG, sessionRef: NOME_SESSAO }),
     );
-    expect(waha.startSession.mock.invocationCallOrder[0])
-      .toBeLessThan(vi.mocked(sincronizarRecebimentoDeGrupos).mock.invocationCallOrder[0]!);
+    expect(waha.startSession.mock.invocationCallOrder[0]).toBeLessThan(
+      vi.mocked(sincronizarRecebimentoDeGrupos).mock.invocationCallOrder[0]!,
+    );
   });
 
   it("clone sem a migration 0106: reconectar continua funcionando", async () => {
@@ -615,7 +747,9 @@ describe("POST /api/v1/channel-sessions/[id]/reconnect — canal excluído não 
 
   it("⭐ canal que nunca pareou com nome de 69: renomeia e reconecta", async () => {
     authOk();
-    const db = makeDb({ sessions: [canalQr({ status: "FAILED", waha_session_name: NOME_LONGO, phone_number: null })] });
+    const db = makeDb({
+      sessions: [canalQr({ status: "FAILED", waha_session_name: NOME_LONGO, phone_number: null })],
+    });
     const waha = transporteOk();
     const { POST } = await import("@/app/api/v1/channel-sessions/[id]/reconnect/route");
     const res = await POST(req(), ctx());
@@ -637,7 +771,9 @@ describe("POST /api/v1/channel-sessions/[id]/reconnect — canal excluído não 
    */
   it("⭐ canal PAREADO e parado com nome de 69: recusa, não renomeia, não toca o transporte", async () => {
     authOk();
-    const db = makeDb({ sessions: [canalQr({ status: "STOPPED", waha_session_name: NOME_LONGO })] });
+    const db = makeDb({
+      sessions: [canalQr({ status: "STOPPED", waha_session_name: NOME_LONGO })],
+    });
     const waha = transporteOk();
     const { POST } = await import("@/app/api/v1/channel-sessions/[id]/reconnect/route");
     const res = await POST(req(), ctx());
@@ -666,9 +802,122 @@ describe("POST /api/v1/channel-sessions/[id]/reconnect — canal excluído não 
   });
 });
 
+describe("POST /api/v1/channel-sessions/[id]/reconnect — falha ao gravar o estado no CRM", () => {
+  const ctx = () => ({ params: Promise.resolve({ id: CANAL }) });
+  const req = () =>
+    new NextRequest(`http://localhost/api/v1/channel-sessions/${CANAL}/reconnect`, {
+      method: "POST",
+    });
+  const CODIGO_DO_BANCO = "XX000";
+  const MENSAGEM_DO_BANCO =
+    'new row violates check constraint "channel_sessions_status_check" (telefone +55 11 98765-4321, email a@b.com)';
+
+  it("⭐ 502 connection_sync_failed, sem prefixo WAHA, com requestId e log do banco", async () => {
+    authOk();
+    const db = makeDb({
+      sessions: [canalQr({ status: "STOPPED" })],
+      writeError: (n) =>
+        n === 1 ? { code: CODIGO_DO_BANCO, message: MENSAGEM_DO_BANCO, status: 500 } : null,
+    });
+    const waha = transporteOk();
+    const { POST } = await import("@/app/api/v1/channel-sessions/[id]/reconnect/route");
+    const res = await POST(req(), ctx());
+    const corpo = await res.json();
+    const requestId = res.headers.get("X-Request-Id");
+
+    expect(waha.stopSession).toHaveBeenCalledWith(NOME_SESSAO);
+    expect(waha.startSession).toHaveBeenCalledWith(NOME_SESSAO);
+    expect(res.status).toBe(502);
+    expect(corpo.error.code).toBe("connection_sync_failed");
+    expect(corpo.error.message).not.toMatch(/WAHA|Falha na comunicação/);
+    expect(corpo.error.message).toContain("salvar o estado da conexão");
+    expect(requestId).toBeTruthy();
+
+    // A primeira escrita (status remoto) é a que falha; a segunda é o FAILED
+    // que o catch já gravava. O item 3 da issue fica de fora: a transição é a
+    // mesma de antes, e continua acontecendo.
+    expect(db.escritas).toHaveLength(2);
+    expect(db.escritas[0]?.recusada).toBe(true);
+    expect(patchDe(db, 0).status).toBe("STARTING");
+    expect(db.escritas[1]?.recusada).toBe(false);
+    expect(patchDe(db, 1)).toMatchObject({
+      status: "FAILED",
+      status_reason: "connection_repair_required",
+    });
+
+    const registro = vi
+      .mocked(logger.error)
+      .mock.calls.find(([, contexto]) => contexto?.code === CODIGO_DO_BANCO);
+    expect(registro).toBeTruthy();
+    expect(registro?.[1]).toEqual(
+      expect.objectContaining({ requestId, status: 500, code: CODIGO_DO_BANCO }),
+    );
+    const texto = String(registro?.[1]?.message ?? "");
+    expect(texto).toContain("violates check constraint");
+    expect(texto).not.toContain("98765-4321");
+    expect(texto).not.toContain("a@b.com");
+  });
+
+  const casosSemDiagnostico = [
+    ["corpo vazio do gateway (522)", { message: "", status: 522 }],
+    ["JSON sem message (503)", { message: undefined, status: 503 }],
+  ] as const;
+
+  for (const [nome, erro] of casosSemDiagnostico) {
+    it(`${nome} ainda cai no 502 próprio, com log de fallback e FAILED`, async () => {
+      authOk();
+      const db = makeDb({
+        sessions: [canalQr({ status: "STOPPED" })],
+        writeError: (n) => (n === 1 ? erro : null),
+      });
+      transporteOk();
+      const { POST } = await import("@/app/api/v1/channel-sessions/[id]/reconnect/route");
+      const res = await POST(req(), ctx());
+      const corpo = await res.json();
+      const requestId = res.headers.get("X-Request-Id");
+
+      expect(res.status).toBe(502);
+      expect(corpo.error.code).toBe("connection_sync_failed");
+      expect(corpo.error.message).toContain("salvar o estado da conexão");
+      const registro = vi
+        .mocked(logger.error)
+        .mock.calls.find(([, contexto]) => contexto?.code === "sem_codigo");
+      expect(registro?.[1]).toEqual(
+        expect.objectContaining({
+          requestId,
+          status: erro.status,
+          code: "sem_codigo",
+          message: "sem mensagem do banco",
+        }),
+      );
+      expect(patchDe(db, 1)).toMatchObject({
+        status: "FAILED",
+        status_reason: "connection_repair_required",
+      });
+    });
+  }
+
+  it("erro de verdade do WAHA continua waha_error, com o prefixo de comunicação", async () => {
+    authOk();
+    makeDb({ sessions: [canalQr({ status: "STOPPED" })] });
+    const waha = transporteOk();
+    waha.startSession.mockRejectedValueOnce(new Error("waha_down"));
+    const { POST } = await import("@/app/api/v1/channel-sessions/[id]/reconnect/route");
+    const res = await POST(req(), ctx());
+    const corpo = await res.json();
+
+    expect(res.status).toBe(502);
+    expect(corpo.error.code).toBe("waha_error");
+    expect(corpo.error.message).toContain("Falha na comunicação com o WhatsApp (WAHA): waha_down");
+  });
+});
+
 describe("POST /api/v1/onboarding/whatsapp/session — retomar o pareamento ressuscita", () => {
   const req = () =>
-    new Request("http://localhost/api/v1/onboarding/whatsapp/session", { method: "POST", headers: { "Idempotency-Key": USER } });
+    new Request("http://localhost/api/v1/onboarding/whatsapp/session", {
+      method: "POST",
+      headers: { "Idempotency-Key": USER },
+    });
 
   it("⭐ linha arquivada com o mesmo nome de sessão volta ATIVA após confirmar o transporte", async () => {
     authOk();
@@ -819,7 +1068,10 @@ describe("toda ressurreição é auditada — nenhuma nasce muda", () => {
       chamar: async () => {
         const { POST } = await import("@/app/api/v1/onboarding/whatsapp/session/route");
         return POST(
-          new Request("http://localhost/api/v1/onboarding/whatsapp/session", { method: "POST", headers: { "Idempotency-Key": USER } }),
+          new Request("http://localhost/api/v1/onboarding/whatsapp/session", {
+            method: "POST",
+            headers: { "Idempotency-Key": USER },
+          }),
         );
       },
     },

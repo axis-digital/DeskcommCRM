@@ -30,6 +30,7 @@ import type { Database } from "@/lib/database.types";
 import { credenciaisSupabaseDeTeste } from "../../scripts/lib/env-de-teste";
 import { lerCreds, loginComoAdmin } from "./helpers/login-admin";
 import { expect, test, type Page } from "./helpers/test";
+import { abrirGrupo } from "./helpers/grupo-recolhivel";
 
 test.describe.configure({ timeout: 120_000 });
 
@@ -152,6 +153,7 @@ test("dono liga o GA4, testa a conexão, e o ganho chega ao GA4 com o client_id 
     ).toBe(true);
 
     // ── 2. Endereço de captura do Google e script do site com data-ga4 ─────
+    await abrirGrupo(page, "captura-google");
     const captura = page.getByTestId("captura-google");
     await captura.getByLabel("Para qual WhatsApp mandar", { exact: true }).fill("+5511999999999");
     await captura
@@ -165,6 +167,8 @@ test("dono liga o GA4, testa a conexão, e o ganho chega ao GA4 com o client_id 
     await captura.getByRole("button", { name: "Salvar endereço de captura", exact: true }).click();
     await expect(page.getByText("Endereço de captura salvo.", { exact: true })).toBeVisible();
     await page.reload();
+    await abrirGrupo(page, "captura-google");
+    await abrirGrupo(page, "script-do-site");
 
     const snippet = await page.getByTestId("script-do-site").locator("code").innerText();
     expect(snippet, "com o GA4 ligado o script do site leva o Measurement ID").toContain(
@@ -221,6 +225,7 @@ test("dono liga o GA4, testa a conexão, e o ganho chega ao GA4 com o client_id 
     const webhook = await page.request.post(`/api/v1/webhooks/waha/${nascimento.webhook_token}`, {
       data: {
         event: "message",
+        me: { id: "5531900000100@c.us" },
         session: nascimento.session_name,
         payload: {
           id: `e2e-ga4-${sufixo}`,

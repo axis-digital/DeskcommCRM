@@ -4,6 +4,7 @@ import { test, expect } from "./helpers/test";
 import { createClient } from "@supabase/supabase-js";
 import { metadataInicialDoCanal } from "../../lib/ai/elegibilidade/pre-go-live";
 import { nomeDaSessaoCabeNoWaha, nomeDaSessaoNovo } from "../../lib/channels/nome-da-sessao";
+import { abrirAjustesAvancados } from "./helpers/ajustes-avancados";
 
 // Banco e auth reais, sem interceptar a API da feature. Não envia WhatsApp real.
 test.use({ locale: "pt-BR" });
@@ -50,6 +51,7 @@ test("admin configura testes, remove número, confirma abertura e volta a restri
   await expect(
     page.getByRole("tabpanel", { name: "Números por QR" }).getByText("Canal de validação", { exact: true }),
   ).toBeVisible({ timeout: 15_000 });
+  await abrirAjustesAvancados(page);
   await expect(page.getByText("IA em modo de teste", { exact: true })).toBeVisible();
   const openPanel = () => page.getByRole("button", { name: "Configurar acesso da IA" }).click();
   const input = page.getByLabel("Números autorizados para teste");
@@ -66,6 +68,7 @@ test("admin configura testes, remove número, confirma abertura e volta a restri
   await expect(input).not.toBeVisible();
   expect((await read()).ai_test_phone_numbers).toEqual([phone, "+14155552671"]);
   await page.reload();
+  await abrirAjustesAvancados(page);
   await openPanel();
   await expect(input).toHaveValue(`${phone}\n+14155552671`);
   await input.fill(phone);
@@ -82,6 +85,7 @@ test("admin configura testes, remove número, confirma abertura e volta a restri
   expect((await read()).ai_gate).toBe("open");
   expect((await read()).ai_test_phone_numbers).toEqual([phone]);
   await page.reload();
+  await abrirAjustesAvancados(page);
   await expect(page.getByText("IA aberta ao público", { exact: true })).toBeVisible();
   await openPanel();
   await expect(input).toHaveValue(phone);

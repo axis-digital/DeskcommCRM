@@ -10,6 +10,7 @@
 export const ApiErrorCodes = {
   // 400 — body / params
   invalid_request: "invalid_request",
+  numero_sem_whatsapp: "numero_sem_whatsapp", // 422: todas as grafias consultadas não têm conta
   validation_failed: "validation_failed", // Zod retornou erros de schema (422 também aceita)
   invalid_cursor: "invalid_cursor",
   // POST /api/v1/avisos (#1418): `publicar_em` no futuro é recusado
@@ -17,6 +18,12 @@ export const ApiErrorCodes = {
   // nunca chega. Código próprio para a tela distinguir de "corpo inválido" e
   // oferecer o caminho: publicar agora ou enviar sem data.
   aviso_agendado_nao_suportado: "aviso_agendado_nao_suportado",
+
+  // Push (#3116): o `endpoint` da inscrição é de um serviço que esta instalação
+  // não entrega (`lib/notifications/servicos-de-push.ts`). Código próprio para a
+  // tela distinguir "este navegador não é aceito aqui" — que tem caminho de ação,
+  // refazer a inscrição — de um corpo inválido qualquer, que não tem.
+  push_service_unsupported: "push_service_unsupported",
 
   // Configuração de agentes: validação/estado ou indisponibilidade do provedor.
   prospecting_agent_session_failed: "prospecting_agent_session_failed",
@@ -57,6 +64,13 @@ export const ApiErrorCodes = {
   agenda_horario_indisponivel: "agenda_horario_indisponivel",
   agenda_fora_da_jornada: "agenda_fora_da_jornada",
   agenda_tipo_desativado: "agenda_tipo_desativado",
+  agenda_responsaveis_teto: "agenda_responsaveis_teto", // 422: excedeu o teto de responsáveis adicionais
+  agenda_responsaveis_invalidos: "agenda_responsaveis_invalidos", // 422: responsável adicional inválido
+  agenda_tipo_invalido: "agenda_tipo_invalido", // 422: tipo de compromisso fora da organização
+  agenda_contato_invalido: "agenda_contato_invalido", // 422: contato fora da organização
+  agenda_dono_invalido: "agenda_dono_invalido", // 422: responsável principal fora da organização
+  agenda_conversa_invalida: "agenda_conversa_invalida", // 422: conversa fora da organização
+  agenda_equipe_invalida: "agenda_equipe_invalida", // 422: convidado da equipe fora da organização
   agenda_sem_responsavel: "agenda_sem_responsavel",
   agenda_disponibilidade_invalida: "agenda_disponibilidade_invalida",
   agenda_ja_cancelado: "agenda_ja_cancelado",
@@ -164,12 +178,18 @@ export const ApiErrorCodes = {
   // POST/PATCH /api/v1/attendants/sectors com nome que já existe na organização
   // (índice attendant_sectors_org_name_unique, migration 0801).
   sector_name_taken: "sector_name_taken",
+  responsavel_indisponivel: "responsavel_indisponivel",
   // POST /api/v1/ai/agents e PATCH .../agents/[id] com nome que a organização já
   // usa (índice ai_agents_name_unique, composto `(organization_id, name)` —
   // baseline.sql:1963). Era 500 "Erro ao criar agent."; #3952. A régua que separa
   // ESTE `23505` dos outros índices mora em `lib/ai/agents/nome-repetido.ts`.
   // Irmão do `sector_name_taken`: mesma classe, outro cadastro.
   agent_name_taken: "agent_name_taken",
+  // Mover ou reabrir um card bate no índice único `crm_leads_clone_aberto_no_funil_uidx`
+  // (migration 9496, #5281): o mesmo negócio de origem já tem uma cópia ABERTA
+  // neste funil. A régua que separa ESTE `23505` dos outros mora em
+  // `lib/leads/copia-aberta-no-funil.ts`. Era 500.
+  copia_aberta_no_funil: "copia_aberta_no_funil",
   duplicate_external_id: "duplicate_external_id",
   event_gone: "event_gone", // resend de run cujo event_log original foi apagado (on delete set null)
   // Doc 301 = B: o disparo do que ficou parado no assistido caiu fora da janela de envio
@@ -182,6 +202,12 @@ export const ApiErrorCodes = {
   next_action_absent: "next_action_absent", // decisão sobre proposta que não existe (mais) [wave 4]
   next_action_changed: "next_action_changed", // o agente reescreveu a proposta entre o render e o clique
   channel_archived: "channel_archived", // ação sobre canal que o usuário excluiu (a linha só sobrevive como âncora das FKs)
+  // Identidade permanente do número: Spec 03, persistência e reconexão.
+  channel_number_changed: "channel_number_changed",
+  channel_history_conflict: "channel_history_conflict",
+  channel_identity_invalid: "channel_identity_invalid",
+  channel_session_archived: "channel_session_archived",
+  channel_session_replaced: "channel_session_replaced",
   // POST /api/v1/ai/followups/enrollments numa instalação SEM número conectado
   // (#3923): `fn_service_begin` levanta `service_channel_not_found` e o banco
   // está certo — sem canal não há conversa para abrir. Era 500 sem corpo; agora
@@ -248,6 +274,9 @@ export const ApiErrorCodes = {
   // O Asaas recusa trocar o plano com a cobrança do período em uso ainda pendente (spec §6.2, §7e).
   pagamento_do_periodo_pendente: "pagamento_do_periodo_pendente",
   channel_without_session: "channel_without_session", // operação de sessão (reiniciar, parear) pedida a canal que não tem sessão no transporte — o oficial
+  // POST /messages numa rede com limite próprio de resposta (TikTok, A21): a janela de 48 h fechou,
+  // as 10 respostas já saíram, ou as 2 últimas são da equipe e quem pediu é o agente por token.
+  limite_da_rede: "limite_da_rede",
   janela_fechada: "janela_fechada", // POST /messages por token/agente com texto livre fora das 24h em canal com restrição (131047) — a saída é modelo aprovado (#1614)
   // POST /api/v1/messages/{id}/retry (lib/messaging/reenvio.ts): a regra não permite reenviar (403),
   // a mensagem pode ter chegado e falta a confirmação (409), ou outro toque já travou a linha (409).
@@ -417,6 +446,7 @@ export const ApiErrorCodes = {
   campanha_base_legal_invalida: "campanha_base_legal_invalida", // 422: interesse legítimo sem referência da LIA
   // Migration 0710 (#1330, fatia 4): campanha pelo número oficial com modelo aprovado.
   campanha_modo_do_canal: "campanha_modo_do_canal", // 422: texto livre em número oficial, ou modelo em número por QR
+  campanha_midia_invalida: "campanha_midia_invalida", // 422: arquivo fora da pasta da campanha, tipo não aceito ou legenda longa
   campanha_modelo_um_numero: "campanha_modelo_um_numero", // 422: modelo aprovado sai por um número só
   campanha_modelo_inexistente: "campanha_modelo_inexistente", // 422: o modelo não existe neste número
   campanha_modelo_nao_aprovado: "campanha_modelo_nao_aprovado", // 422: modelo pausado, recusado ou em análise
@@ -434,6 +464,15 @@ export const ApiErrorCodes = {
   campanha_email_corpo_longo: "campanha_email_corpo_longo", // 422: corpo acima do limite do envio
   campanha_email_desligada: "campanha_email_desligada", // 404: o módulo `campanha_por_email` está desligado na instalação (doc 305)
 
+  // ─── Módulo HOTELARIA (migration 9636) ───
+  // Códigos próprios porque a tela do tradutor e a agência que configura o
+  // webhook fazem coisas diferentes com cada um.
+  hotelaria_translation_failed: "hotelaria_translation_failed", // 422: o payload não traduziu; a resposta lista o campo que faltou
+  hotelaria_property_unknown: "hotelaria_property_unknown", // 404: propriedade inexistente ou de outra organização
+  hotelaria_signature_invalid: "hotelaria_signature_invalid", // 401: assinatura ou segredo do webhook não confere
+  hotelaria_property_needs_channel: "hotelaria_property_needs_channel", // 422: a jornada pronta precisa do número de WhatsApp do hotel
+  hotelaria_funnel_required: "hotelaria_funnel_required", // 422: todo hotel tem funil (decisão 5 do desenho)
+
   // 500 / upstream
   internal_error: "internal_error",
   upstream_unavailable: "upstream_unavailable",
@@ -450,6 +489,9 @@ export const ApiErrorCodes = {
 
   base_publica_nao_configurada: "base_publica_nao_configurada", // 503: NEXT_PUBLIC_APP_URL ausente, placeholder ou da própria máquina — o webhook único da instalação não é registrado
   waha_error: "waha_error",
+  connection_sync_failed: "connection_sync_failed", // 502: o WAHA subiu a sessão, mas o CRM não gravou o estado em channel_sessions
+  connection_identity_pending: "connection_identity_pending", // 503: confirmar o vínculo antes de aceitar mensagens
+  connection_configuration_pending: "connection_configuration_pending", // 503: reaplicar configuração desejada antes da ingestão
   channel_unavailable: "channel_unavailable", // 502: o transporte do canal não respondeu (ex.: listar grupos com a sessão fora de WORKING)
   // 409: a agenda do aparelho não é entregue com o store da sessão desligado
   // (a opção "Guardar o histórico anterior à vinculação"). Código próprio, e

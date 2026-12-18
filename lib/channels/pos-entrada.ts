@@ -133,6 +133,8 @@ export interface EntradaDeMensagem {
   nomeDoContato: string | null;
   /** Correlaciona a linha de auditoria com a request que a originou. */
   requestId?: string;
+  /** Mensagem recuperada com atraso: entra no CRM sem o agente responder. */
+  semRespostaDoAgente?: boolean;
   /**
    * Rótulo da origem, só para `metadata` e log.
    *
@@ -256,7 +258,7 @@ export async function aplicarEfeitosPosEntrada(
   // UMA VOZ: a resposta do cliente avança o follow-up DESTE contato antes de o
   // turno do agente ser pedido.
   await acelerarFollowupDoInbound(admin, sinal);
-  await pedirDespachoDoAgente(admin, entrada);
+  if (!entrada.semRespostaDoAgente) await pedirDespachoDoAgente(admin, entrada);
   // O dreno do event_log vem DEPOIS do despacho: nenhum handler dele decide se
   // o agente fala (o "cliente voltou" é previsto por `deveCederTurnoAoRetorno`
   // nas duas ordens), e cada evento drenado aqui atrasava o pedido do turno.
@@ -1407,11 +1409,11 @@ async function guardarOrigemDaPagina(
       return;
     }
 
-    const utm = achada
-      ? achada.utm
-      : ref
-        ? (await casarClickRef(admin, entrada.organizationId, ref, entrada.contactId))?.utm
-        : undefined;
+    const casado =
+      !achada && ref
+        ? await casarClickRef(admin, entrada.organizationId, ref, entrada.contactId)
+        : null;
+    const utm = achada ? achada.utm : casado?.utm;
     if (!utm) {
       // Ref que não casa é sinal NOSSO que não fechou: já consumido, de outra
       // organização, ou de um clique que nunca foi gravado. Não é tráfego
@@ -1423,7 +1425,15 @@ async function guardarOrigemDaPagina(
       return;
     }
 
-    const origem = { utm, capturadaEm: new Date().toISOString() };
+    // `cliqueEm` é a hora do clique gravado pelo link (só no caminho do ref):
+    // é ela, e não a hora desta mensagem, que entra no `fbc` quando o clique
+    // não trouxe o cookie `_fbc` do Pixel (#5391).
+    const origem = {
+      utm,
+      capturadaEm: new Date().toISOString(),
+      cliqueEm: casado?.criadoEm ?? null,
+      ...(casado?.cookiesDoPixel ? { cookiesDoPixel: casado.cookiesDoPixel } : {}),
+    };
 
     // Preserva o `source` de quem já é cliente da loja ('nuvemshop'); ver o invólucro.
     const gravou = await estamparOrigemDaPaginaPreservandoAFonte(

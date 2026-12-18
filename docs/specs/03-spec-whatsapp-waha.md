@@ -18,6 +18,56 @@ related_rules: T-07, W-01, W-02, W-03, W-04, W-05, W-06, W-07, W-08, W-09, W-10,
 
 ## 1. Visão Geral
 
+### Persistência do número e reconexão
+
+O vínculo permanente do atendimento é o ID do canal na organização, não o
+nome da sessão técnica no transporte. Excluir um canal com histórico o arquiva;
+reconectar o mesmo número confirmado recupera esse ID, suas conversas, mensagens
+e configurações. Número de outra organização nunca participa da recuperação.
+Um aparelho com outro número não pode rebatizar uma identidade já conhecida.
+
+`fn_confirmar_identidade_canal` resolve aliases no tenant e confirma o número
+em transação antes da ingestão e em cada rodada de importação. O boundary
+`lib/waha/identidade-da-sessao.ts` atende webhook, replay e a consulta de saúde;
+a recuperação não depende do polling da interface. Eventos de uma geração
+técnica anterior são recusados por nome e, quando informado, timestamp.
+
+A adoção preserva a configuração desejada e marca sua aplicação como pendente.
+O backend confirma configuração e grupos no transporte antes de liberar o
+atendimento; falha mantém a marca para nova tentativa. O DTO público da consulta
+de saúde não inclui o metadata interno de configuração.
+
+A API nomeia recusas com 409: `channel_number_changed` (outro aparelho),
+`channel_history_conflict` (vínculos ambíguos), `channel_identity_invalid`
+(alias inválido), `channel_session_archived` e `channel_session_replaced`
+(conexão removida/substituída). Falhas recuperáveis retornam 503:
+`connection_identity_pending` e `connection_configuration_pending`.
+Esses códigos estão no catálogo `lib/api/errors.ts`; erros SQL não saem na resposta.
+
+Para recuperar passado ainda ausente do CRM, a política de histórico deve ser
+escolhida antes do QR. A Central de Conexões permite reconectar um canal
+arquivado explicitamente, reaplicando a política original antes de iniciar.
+O histórico já salvo no CRM reaparece pelo vínculo recuperado e independe de
+reimportação do aparelho. Anexos só estão preservados depois da cópia no Storage.
+
+O marcador QR e a importação automática ficam no banco: `origem=pareamento`
+em `importacoes_de_historico`. O cron existente aguarda 90 segundos, processa
+passagens limitadas com cursor e retoma após reinício. Passagens completas são
+repetidas a cada cinco minutos, até duas sem novidades ou doze tentativas;
+falha não conta como passagem sem novidades. A tela mostra a espera, permite
+cancelar e acompanha a retomada. `WAHA_HISTORY_IMPORT_DAYS=0` mantém o agendamento
+automático desligado; não remove o histórico já salvo.
+
+Guardas no banco impedem novos vínculos de conversa/mensagem em canal arquivado
+e a troca direta do número de um canal com histórico. Deduplicação acontece
+antes de criar conversa, evitando linhas vazias. Canais antigos que já possuem
+históricos separados não são mesclados automaticamente: o conflito exige uma
+prévia de reconciliação, preservando todos os registros.
+
+Contrato de aceitação: `tests/invariants/identidade-do-numero-reconectado.test.ts`,
+`tests/invariants/historico-do-pareamento-duravel.test.ts` e
+`tests/e2e/reconexao-preserva-historico.spec.ts`.
+
 ### 1.1 Posição na arquitetura
 
 Esta spec implementa o **Sub-PRD 03**. Materializa, em código e schema, as 12 regras de negócio do domínio WhatsApp (W-01 a W-12), mais T-07 (`webhook_path_token` único global) e AT-07 (chunking de texto >4096). Toda decisão diferida pra Spec na §9 do PRD-03 é resolvida aqui.
@@ -91,7 +141,7 @@ services:
       - "127.0.0.1:3000:3000"   # bind localhost; Nginx faz TLS termination
     environment:
       # Auth (vide §2.2)
-      WAHA_API_KEY: ${WAHA_API_KEY_SHA512}
+      WAHA_API_KEY: "sha512:${WAHA_API_KEY_SHA512}"   # o prefixo diz ao WAHA que é hash
       WAHA_DASHBOARD_USERNAME: ${WAHA_DASHBOARD_USERNAME}
       WAHA_DASHBOARD_PASSWORD: ${WAHA_DASHBOARD_PASSWORD}
 
@@ -814,6 +864,8 @@ export class WahaClient {
 ### 4.4 Tratamento de erros
 
 `WahaError` carrega `code` semântico pra que callers decidam: retry (network/timeout/upstream_5xx) vs falha terminal (session_not_found/qr_not_available). O worker de envio (vide §7) usa essa classificação pra distinguir "retry com backoff" de "falha definitiva → mark message failed".
+
+Quando o WAHA já executou stop/start e a gravação do novo estado em `channel_sessions` falha, a rota de reconexão responde **`502 connection_sync_failed`** — código próprio, para não atribuir ao WAHA uma falha do banco do CRM. O `syncError` (code/message, com PII mascarada) vai para o log com o `requestId`, que também chega à tela.
 
 ---
 
@@ -2072,3 +2124,14 @@ na auditoria administrativa. O polling já existente confirma `WORKING`; erro
 oferece nova tentativa ou QR. Pareamento real exige a confirmação no celular.
 
 Fonte do contrato: https://waha.devlike.pro/docs/how-to/sessions/#get-pairing-code
+
+
+## Recusa de destino sem conta
+
+Antes do envio a um endereço de telefone ainda não resolvido, todas as grafias do número são consultadas pelo canal. Uma resposta positiva resolve o endereço e entra no memo da sessão por 10 minutos. Só respostas negativas explícitas de todas as grafias recusam; exceção, resposta ilegível ou ausência de grafia produz desconhecido e mantém o fallback de envio. Negativos não são memorizados, permitindo nova consulta se o número acabou de criar conta. Destinos de grupo, identidades opacas e canais de divulgação já resolvidos não são consultados.
+
+A recusa definitiva grava messages.status=failed, error_code=numero_sem_whatsapp, error_message="Este número não tem WhatsApp." e metadata.falha_de_envio.natureza=permanente pelo handler existente. O mesmo código e frase aparecem na bolha e na atividade de falha; o ledger/turno preservam a natureza e não repetem automaticamente o mesmo conteúdo recusado. Sem schema novo.
+
+A abertura por open-with-contact pergunta apenas ao adapter capaz da sessão escolhida, com dados da organização autenticada. Histórico recebido naquela conversa/sessão dispensa a consulta preliminar; a proteção de transporte permanece. False recusa com HTTP 422 e código numero_sem_whatsapp antes de criar/reabrir a conversa. Null/erro ou adapter sem capacidade preservam a abertura. O aviso usa o hook de escolha de canal compartilhado, atendendo Inbox/Contatos/funil/cartões sem duplicar regra em telas. O contato cadastral pode existir mesmo sem conta; não é removido pela recusa de conversa. A porta `POST /api/v1/messages` com `phone_number` traduz a mesma recusa para HTTP 422 e `numero_sem_whatsapp` antes de enviar, permitindo ao conector distinguir uma recusa definitiva de uma falha interna.
+
+Destino: núcleo, pois corrige o envio e a abertura comuns. Sem módulo, variável obrigatória ou serviço novo. Living System Checklist: entrada da tela/handler → adapter/check; saída da recusa → toast HTTP 422 ou messages.failed com código legível. Leitura preliminar não inventa auditoria de mutação; o envio mantém registro, atividade e auditoria existentes. Porta = Iniciar conversa no Inbox e demais consumidores da rota. Falha inconclusiva permite seguir; falha definitiva informa o motivo para corrigir o número e nova tentativa faz consulta fresca. IA/humano preservam o ledger de falhas permanentes; mapa numero-sem-whatsapp.architecture.json contém os consumidores reais. Prova em tests/e2e/numero-sem-whatsapp.spec.ts, com banco do baseline e transporte HTTP local simulado, sem mensagens reais.

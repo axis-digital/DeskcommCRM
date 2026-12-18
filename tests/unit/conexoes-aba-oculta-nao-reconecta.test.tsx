@@ -36,7 +36,9 @@ vi.mock("sonner", () => ({
   toast: { success: vi.fn(), error: vi.fn(), info: vi.fn(), warning: vi.fn() },
 }));
 
-vi.mock("@/hooks/channels/usePacingKnobs", () => ({ usePacingKnobs: () => ({ data: { items: [] } }) }));
+vi.mock("@/hooks/channels/usePacingKnobs", () => ({
+  usePacingKnobs: () => ({ data: { items: [] } }),
+}));
 vi.mock("@/components/connections/AntiBanSheet", () => ({ AntiBanSheet: () => null }));
 
 const listagem: {
@@ -135,7 +137,7 @@ describe("o pareamento não pergunta o status com a aba oculta (refs #2821)", ()
     await esvaziar();
 
     // Reconectar abre o diálogo de QR, que pergunta o status na hora.
-    fireEvent.click(screen.getByRole("button", { name: /^Reconectar/ }));
+    fireEvent.click(screen.getByRole("button", { name: /^Reconectar$/ }));
     await esvaziar();
     await esvaziar();
     expect(

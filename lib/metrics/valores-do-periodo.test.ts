@@ -52,6 +52,20 @@ describe("separarValoresDoPeriodo", () => {
     expect(Object.values(valores.unico)).not.toContain(350000);
   });
 
+  it("negócio NÃO comercial com desfecho antigo `won` não entra no faturamento (#4191)", () => {
+    const valores = separarValoresDoPeriodo({
+      janela: JANELA,
+      negocios: [
+        ganho({ value_cents: 100000, recurring_value_cents: 20000 }),
+        ganho({ value_cents: 900000, recurring_value_cents: 80000, nao_comercial_em: "2026-09-20T12:00:00.000Z" }),
+      ],
+    });
+    expect(valores.unico.centavos).toBe(100000);
+    expect(valores.unico.negocios).toBe(1);
+    expect(valores.recorrente_mensal.centavos).toBe(20000);
+    expect(valores.negocios_com_recorrencia).toBe(1);
+  });
+
   it("recorrente sem periodicidade nasce MENSAL (a régua da fatia 1)", () => {
     const valores = separarValoresDoPeriodo({
       janela: JANELA,

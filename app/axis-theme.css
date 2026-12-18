@@ -301,18 +301,10 @@ select:not([class*="border-transparent"], [aria-invalid="true"], :focus-visible)
   }
 }
 
-/* A sidebar do upstream pinta o item ativo com o accent SÓLIDO e o hover com
-   accent a 50% — laranja dominando o cromo, o que a spec proíbe. No escuro:
-   ativo = seleção tonal + faixa de 3 px; hover = surface 2. O seletor ancora
-   no `aside` que contém a navegação principal, sem editar o componente. */
+/* No escuro, o fundo da sidebar e o hover acompanham as superfícies Axis. */
 @layer utilities {
   [data-theme="dark"] aside:has(> nav, nav[aria-label]) {
     background-color: #0d1230;
-  }
-  [data-theme="dark"] aside:has(nav[aria-label]) a[aria-current="page"] {
-    background-color: var(--surface-selected);
-    color: var(--color-text);
-    box-shadow: inset 3px 0 0 var(--color-accent);
   }
   [data-theme="dark"] aside:has(nav[aria-label]) a:not([aria-current="page"]):hover {
     background-color: var(--color-surface-elevated);

@@ -17,6 +17,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
  */
 
 let clientesCriados = 0;
+let eventosDespachados = 0;
 const arquivados: Record<string, unknown>[] = [];
 
 vi.mock("@/lib/supabase/admin", () => ({
@@ -53,13 +54,21 @@ vi.mock("@/lib/channels/archived", () => ({
 
 vi.mock("@/lib/audit", () => ({ audit: async () => undefined }));
 
+// O alvo é a borda de rede; a identidade real é exercitada em sua própria suíte.
+vi.mock("@/lib/waha/identidade-da-sessao", async (original) => ({
+  ...(await original<Record<string, unknown>>()),
+  prepararSessaoDoEvento: async (_admin: unknown, sessao: unknown) => sessao,
+}));
+
 vi.mock("@/lib/waha/webhook-auth", () => ({
   authenticateWahaWebhook: () => ({ ok: true, signatureVerified: true }),
 }));
 
 vi.mock("@/lib/waha/ingest", async (original) => ({
   ...(await original<Record<string, unknown>>()),
-  dispatchWahaEvent: async () => undefined,
+  dispatchWahaEvent: async () => {
+    eventosDespachados += 1;
+  },
 }));
 
 import { POST as postGlobal } from "@/app/api/v1/webhooks/waha/route";
@@ -105,6 +114,7 @@ const PELA_BORDA: Record<string, Record<string, string>> = {
 beforeEach(() => {
   limparMemoriaDeSessoes();
   clientesCriados = 0;
+  eventosDespachados = 0;
   arquivados.length = 0;
 });
 
@@ -132,6 +142,7 @@ describe("rota global: a rede interna segue o fluxo de hoje", () => {
     expect(res.status).toBe(200);
     expect(await res.json()).toMatchObject({ data: { accepted: true } });
     expect(arquivados).toHaveLength(1);
+    expect(eventosDespachados).toBe(1);
   });
 });
 
@@ -143,6 +154,7 @@ describe("a rota por token é pública de propósito e não muda", () => {
 
     expect(res.status).toBe(200);
     expect(arquivados).toHaveLength(1);
+    expect(eventosDespachados).toBe(1);
   });
 });
 

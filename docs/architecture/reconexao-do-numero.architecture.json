@@ -1,0 +1,83 @@
+{
+  "schema_version": 1,
+  "diagram_type": "architecture",
+  "meta": {
+    "title": "Reconexão preserva a identidade do número",
+    "subtitle": "Configuração anterior ao QR, resolução transacional e sincronização durável",
+    "output": "reconexao-do-numero.html",
+    "quality_profile": "standard"
+  },
+  "lanes": [
+    { "id": "pessoa", "label": "Pessoa" },
+    { "id": "backend", "label": "Aplicativo" },
+    { "id": "banco", "label": "Banco" }
+  ],
+  "mainPath": ["central", "entrada", "identidade", "atendimento"],
+  "nodes": [
+    {
+      "id": "central",
+      "lane": "pessoa",
+      "col": 0,
+      "type": "ui",
+      "label": "Conexões: novo ou número anterior; política antes do QR"
+    },
+    {
+      "id": "entrada",
+      "lane": "backend",
+      "col": 1,
+      "type": "service",
+      "label": "Webhook e replay autenticados: conferir aparelho e geração"
+    },
+    {
+      "id": "identidade",
+      "lane": "banco",
+      "col": 2,
+      "type": "database",
+      "label": "Resolver aliases no tenant; confirmar número em transação"
+    },
+    {
+      "id": "atendimento",
+      "lane": "pessoa",
+      "col": 3,
+      "type": "ui",
+      "label": "Inbox: mesmos IDs de conversas e histórico preservado"
+    },
+    {
+      "id": "configuracao",
+      "lane": "backend",
+      "col": 2,
+      "type": "service",
+      "label": "Confirmar configuração desejada e grupos; CAS da pendência"
+    },
+    {
+      "id": "fila",
+      "lane": "banco",
+      "col": 3,
+      "type": "database",
+      "label": "QR e importação persistidos; cursor e espera entre passagens"
+    },
+    {
+      "id": "cron",
+      "lane": "backend",
+      "col": 4,
+      "type": "service",
+      "label": "Cron existente: retomar lote na identidade canônica"
+    }
+  ],
+  "edges": [
+    { "from": "central", "to": "entrada", "label": "Pareamento com opções aplicadas" },
+    { "from": "entrada", "to": "identidade", "label": "Antes de qualquer atendimento" },
+    { "from": "identidade", "to": "configuracao", "label": "Adoção marca configuração pendente" },
+    { "from": "configuracao", "to": "identidade", "label": "Confirmação CAS ou nova tentativa" },
+    {
+      "from": "identidade",
+      "to": "atendimento",
+      "label": "Histórico salvo reaparece sem reimportação"
+    },
+    { "from": "identidade", "to": "fila", "label": "WORKING após QR confirmado" },
+    { "from": "fila", "to": "cron", "label": "Espera e trabalho sobrevivem ao processo" },
+    { "from": "cron", "to": "identidade", "label": "Revalidar canal antes de cada rodada" },
+    { "from": "cron", "to": "atendimento", "label": "Mensagens faltantes e anexos persistidos" },
+    { "from": "fila", "to": "central", "label": "Espera, progresso, cancelamento e falha visíveis" }
+  ]
+}

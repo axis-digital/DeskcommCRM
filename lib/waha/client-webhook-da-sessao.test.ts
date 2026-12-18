@@ -104,7 +104,7 @@ describe("com opções: WAHA compartilhado", () => {
         start: false,
         config: {
           ignore: CONVERSAS_IGNORADAS,
-          webhooks: [{ url: webhookDaSessao.url, events: [...EVENTOS_DO_WEBHOOK], hmac: { key: webhookDaSessao.hmacKey } }],
+          webhooks: [{ url: webhookDaSessao.url, events: [...EVENTOS_DO_WEBHOOK], hmac: { key: webhookDaSessao.hmacKey }, retries: { policy: "exponential", delaySeconds: 2, attempts: 15 } }],
         },
       },
     ]);
@@ -115,7 +115,7 @@ describe("com opções: WAHA compartilhado", () => {
       await c.startSession(name);
     });
     expect((corpos[0] as { config: { webhooks: unknown[] } }).config.webhooks).toEqual([
-      { url: webhookDaSessao.url, events: [...EVENTOS_DO_WEBHOOK] },
+      { url: webhookDaSessao.url, events: [...EVENTOS_DO_WEBHOOK], retries: { policy: "exponential", delaySeconds: 2, attempts: 15 } },
     ]);
   });
 });

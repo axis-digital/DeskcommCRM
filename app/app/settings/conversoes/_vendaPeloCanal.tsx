@@ -14,6 +14,7 @@ import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
 import { traduzir } from "@/lib/i18n/dicionario";
 import type { Idioma } from "@/lib/i18n/idiomas";
+import { DicaDeAjuda } from "./_dica";
 
 const ERRO: Record<string, string> = {
   unauthenticated: "Sua sessão expirou. Entre de novo.",
@@ -60,29 +61,43 @@ export function VendaPeloCanal({
   // aponta para o caminho que serve em vez de oferecer uma chave que não faz nada.
   if (!temCanalQueEnvia && !valor) {
     return (
-      <Card className="p-6">
+      <Card className="p-5">
         <div className="flex flex-col gap-1">
           <p className="text-sm font-medium">{t("Enviar vendas pelo canal da conversa")}</p>
-          <p className="max-w-2xl text-xs text-muted-foreground">
-            {t(
-              "Indisponível: nenhum canal desta organização consegue enviar a venda. Esse envio só existe para o WhatsApp conectado por um provedor intermediado. Com o número por QR Code ou pela API oficial direta, a venda sai pela conexão direta com a Meta (conjunto de dados e token), logo acima.",
-            )}
-          </p>
+          <div className="flex items-start gap-1.5">
+            <p className="max-w-2xl text-xs text-muted-foreground">
+              {t("Indisponível: nenhum canal conectado consegue enviar a venda.")}
+            </p>
+            <DicaDeAjuda rotulo={t("Mais detalhes")}>
+              <p>
+                {t(
+                  "Indisponível: nenhum canal desta organização consegue enviar a venda. Esse envio só existe para o WhatsApp conectado por um provedor intermediado. Com o número por QR Code ou pela API oficial direta, a venda sai pela conexão direta com a Meta (conjunto de dados e token), logo acima.",
+                )}
+              </p>
+            </DicaDeAjuda>
+          </div>
         </div>
       </Card>
     );
   }
 
   return (
-    <Card className="p-6">
+    <Card className="p-5">
       <div className="flex items-start justify-between gap-4">
         <div className="flex flex-col gap-1">
           <Label htmlFor="report_via_channel">{t("Enviar vendas pelo canal da conversa")}</Label>
-          <p className="max-w-2xl text-xs text-muted-foreground">
-            {t(
-              "Sem conexão direta com a Meta, a venda de quem veio de anúncio pode ir pelo canal intermediado do WhatsApp, quando ele já liga o seu conjunto de dados da Meta ao número. Saem para o provedor do canal o valor, a moeda, o telefone do cliente e a conversa. Vem desligado: ligue só se a sua política de privacidade cobre esse uso.",
-            )}
-          </p>
+          <div className="flex items-start gap-1.5">
+            <p className="max-w-2xl text-xs text-muted-foreground">
+              {t("Sem conexão direta, a venda pode sair pelo canal do WhatsApp.")}
+            </p>
+            <DicaDeAjuda rotulo={t("Mais detalhes")}>
+              <p>
+                {t(
+                  "Sem conexão direta com a Meta, a venda de quem veio de anúncio pode ir pelo canal intermediado do WhatsApp, quando ele já liga o seu conjunto de dados da Meta ao número. Saem para o provedor do canal o valor, a moeda, o telefone do cliente e a conversa. Vem desligado: ligue só se a sua política de privacidade cobre esse uso.",
+                )}
+              </p>
+            </DicaDeAjuda>
+          </div>
         </div>
         <Switch
           id="report_via_channel"

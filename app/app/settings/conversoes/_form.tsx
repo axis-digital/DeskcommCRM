@@ -39,6 +39,8 @@ import { Switch } from "@/components/ui/switch";
 import { traduzir } from "@/lib/i18n/dicionario";
 import type { Idioma } from "@/lib/i18n/idiomas";
 import type { EstadoDaConexao } from "@/lib/conversoes/estado-da-conexao";
+import Link from "next/link";
+import { AJUDA_TOKEN_META } from "./_ajudaDeToken";
 
 /**
  * Cada recusa vira uma frase que diz O QUE FAZER. `cifra_indisponivel` é a que
@@ -110,7 +112,9 @@ export function FormularioDeConversoes({
             placeholder="123456789012345"
           />
           <p className="text-xs text-muted-foreground">
-            {t("Só números. Você encontra no gerenciador de anúncios, na fonte de dados que recebe as conversões.")}
+            {t(
+              "Só números. Você encontra no gerenciador de anúncios, na fonte de dados que recebe as conversões.",
+            )}
           </p>
         </div>
 
@@ -129,7 +133,13 @@ export function FormularioDeConversoes({
             }
           />
           <p className="text-xs text-muted-foreground">
-            {t("Guardado criptografado. Ele nunca volta para esta tela depois de salvo.")}
+            {t("Guardado criptografado. Ele nunca volta para esta tela depois de salvo.")}{" "}
+            <Link
+              href={AJUDA_TOKEN_META}
+              className="font-medium text-primary underline-offset-4 hover:underline"
+            >
+              {t("Como gerar o token")}
+            </Link>
           </p>
         </div>
 
@@ -142,7 +152,9 @@ export function FormularioDeConversoes({
             placeholder="TEST12345"
           />
           <p className="text-xs text-muted-foreground">
-            {t("Enquanto preenchido, as vendas vão marcadas como teste e não contam para a otimização. Apague quando terminar de conferir.")}
+            {t(
+              "Enquanto preenchido, as vendas vão marcadas como teste e não contam para a otimização. Apague quando terminar de conferir.",
+            )}
           </p>
         </div>
 

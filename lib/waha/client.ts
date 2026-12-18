@@ -9,9 +9,26 @@ import { z } from "zod";
 import { describeWahaServer, type WahaServerCapabilities } from "@/lib/channels/waha-server";
 
 import { logger } from "@/lib/logger";
+import {
+  aplicarProxyNaConfig,
+  proxyConfereNaConfig,
+  proxyParaConfigDoWaha,
+  ProxyRecusadoError,
+  recusaDoDestinoDoProxy,
+  type ProxyDeSaida,
+} from "@/lib/channels/proxy-de-saida";
 import { wahaPayloadSchema, type WahaPayload } from "@/lib/waha/envelope";
 import { classificarFalhaDeAlcance, explicarFalhaDeAlcance } from "@/lib/net/alcance";
 import { TETO_DE_MIDIA_MS } from "@/lib/waha/teto-de-midia";
+
+/** Uma etiqueta do WhatsApp Business como o transporte a entrega (#5296). */
+export interface EtiquetaDoWhatsappDoCanal {
+  id: string;
+  nome: string;
+  /** `type` do WhatsApp: 5 personalizada, 4 modelo, 0/ausente antiga. */
+  tipo: number | null;
+  ativa: boolean | null;
+}
 
 /**
  * AS CONVERSAS QUE O CRM NÃO ATENDE, E POR ISSO NÃO PRECISA RECEBER.
@@ -113,6 +130,19 @@ export const ACERVO_DO_HISTORICO = {
 export interface OpcoesDeAcervo {
   /** Guarda (`true`) ou desliga (`false`) o acervo; ausente = não mexe. */
   guardarHistorico?: boolean;
+  /**
+   * Proxy de saída da sessão (#4916): `undefined` = não mexe (o corpo de
+   * `createSession` continua idêntico ao de antes do recurso), `null` = remove
+   * o proxy da config, objeto = aplica. Quem resolve número → empresa → nada é
+   * `resolverProxyDeSaida`, em `lib/channels/proxy-de-saida.ts`.
+   */
+  proxy?: ProxyDeSaida | null;
+  /**
+   * Aplica o proxy MESMO quando a comparação diz que ele já está igual. Só o
+   * PATCH do cartão usa: a senha não volta na leitura do WAHA, então trocar só
+   * a senha não seria detectado — e o operador confirmou a reconexão.
+   */
+  forcarProxy?: boolean;
 }
 
 /** O `store` que a sessão TEM hoje — `null` = a engine está no default (desligado). */
@@ -248,12 +278,20 @@ export interface WahaSessionWebhook {
   hmacKey?: string;
 }
 
+/**
+ * Reenvio do que o CRM recusar. Sem ele, o evento que chega com o app fora do ar
+ * (a janela de um deploy) se perde: a sessão segue `WORKING`, e a recuperação de
+ * queda não dispara. A 15ª tentativa exponencial a partir de 2 s fica a horas.
+ */
+const REENVIO_DO_WEBHOOK = { policy: "exponential", delaySeconds: 2, attempts: 15 } as const;
+
 /** A entrada de `config.webhooks` que o CRM grava na sessão. */
 function entradaDoWebhook(wh: WahaSessionWebhook): Record<string, unknown> {
   return {
     url: wh.url,
     events: [...EVENTOS_DO_WEBHOOK],
     ...(wh.hmacKey ? { hmac: { key: wh.hmacKey } } : {}),
+    retries: { ...REENVIO_DO_WEBHOOK },
   };
 }
 
@@ -271,7 +309,7 @@ function webhooksDaConfig(
 /** Por que o webhook do CRM não está conferido — só nomes de evento, nunca o segredo. */
 export interface DiagnosticoDoWebhook {
   conferido: boolean;
-  motivo: "conferido" | "ausente" | "eventos_faltando" | "hmac_divergente";
+  motivo: "conferido" | "ausente" | "eventos_faltando" | "hmac_divergente" | "sem_reenvio";
   eventosFaltando: string[];
 }
 
@@ -300,11 +338,14 @@ export function diagnosticarWebhookDaSessao(
     const hmac =
       w.hmac && typeof w.hmac === "object" ? (w.hmac as Record<string, unknown>).key : undefined;
     const hmacOk = !wh.hmacKey || hmac === wh.hmacKey;
-    if (eventosFaltando.length === 0 && hmacOk)
+    // Qualquer `retries` serve: quem ajustou o número à mão não é sobrescrito.
+    const temReenvio = Boolean(w.retries) && typeof w.retries === "object";
+    if (eventosFaltando.length === 0 && hmacOk && temReenvio)
       return { conferido: true, motivo: "conferido", eventosFaltando: [] };
     melhor ??= {
       conferido: false,
-      motivo: eventosFaltando.length > 0 ? "eventos_faltando" : "hmac_divergente",
+      motivo:
+        eventosFaltando.length > 0 ? "eventos_faltando" : !hmacOk ? "hmac_divergente" : "sem_reenvio",
       eventosFaltando,
     };
   }
@@ -334,7 +375,8 @@ function webhooksComODoCrm(config: Record<string, unknown>, wh: WahaSessionWebho
       continue;
     }
     if (colocado) continue;
-    resultado.push({ ...(w as Record<string, unknown>), ...doCrm });
+    const atual = w as Record<string, unknown>;
+    resultado.push({ ...atual, ...doCrm, ...(atual.retries ? { retries: atual.retries } : {}) });
     colocado = true;
   }
   if (!colocado) resultado.push(doCrm);
@@ -378,6 +420,17 @@ export interface WahaSessionProxy {
   server: string;
   username?: string;
   password?: string;
+}
+
+/** A config da sessão já sai pelo proxy da instalação? (server e usuário; a senha o WAHA pode mascarar.) */
+function proxyDaInstalacaoConfere(
+  config: Record<string, unknown> | null | undefined,
+  instalacao: WahaSessionProxy,
+): boolean {
+  const atual = config?.proxy;
+  if (!atual || typeof atual !== "object" || Array.isArray(atual)) return false;
+  const p = atual as Record<string, unknown>;
+  return p.server === instalacao.server && (typeof p.username === "string" ? p.username : "") === (instalacao.username ?? "");
 }
 
 /**
@@ -463,7 +516,83 @@ export class WahaSessionError extends Error {
   }
 }
 
+/**
+ * A recusa do ENVIO pelo WhatsApp, com o código que vem no CORPO.
+ *
+ * Os três envios (`sendMessage`, `sendContactVcard`, `sendMedia`) respondem 500
+ * quando o WhatsApp recusa, e o número do erro NÃO está no status HTTP — está
+ * no corpo (`{"exception":{"message":"2 UNKNOWN: server returned error 463"}}`,
+ * como a documentação do WAHA mostra em `overview/how-to-avoid-blocking`).
+ * Lançar só `waha_500`, como se fazia aqui, apagava a única informação que separa "o número foi restrito a
+ * contatos novos" de "o serviço caiu": a primeira não melhora reconectando — e
+ * é o que piora o quadro —, a segunda sim.
+ *
+ * `message` continua `waha_<status>` porque é isso que os leitores de hoje
+ * procuram (`statusHttpDoErroWaha`); o código do WhatsApp viaja em campo
+ * próprio, para quem sabe o que ele significa (`restricaoDaRecusaDoEnvio` em
+ * `../channels/adapters/waha.ts`).
+ */
+export class RecusaDoEnvioDoWhatsapp extends Error {
+  constructor(
+    public readonly httpStatus: number,
+    /** O código que o WhatsApp devolveu no corpo (463, 475…), quando há. */
+    public readonly codigo: number | null,
+  ) {
+    super(`waha_${httpStatus}`);
+    this.name = "RecusaDoEnvioDoWhatsapp";
+  }
+}
+
+/** O `server returned error <código>` do corpo — a forma medida do WAHA. */
+const CODIGO_NO_CORPO = /server returned error\s+(\d{1,4})/i;
+
+/**
+ * O código do WhatsApp lido do corpo da recusa, ou `null`.
+ *
+ * Puro e exportado porque é ele que carrega a diferença entre "contato novo
+ * bloqueado" (463), "cota de contatos novos esgotada" (475) e qualquer outro
+ * 500 do transporte — e um leitor desses merece caso próprio.
+ */
+export function codigoDaRecusaNoCorpo(corpo: string): number | null {
+  const achado = CODIGO_NO_CORPO.exec(corpo);
+  return achado ? Number(achado[1]) : null;
+}
+
 const errorEnvelope = z.object({ statusCode: z.number(), error: z.string(), message: z.string() });
+
+/**
+ * O leitor da lista de participantes (`participantesDoGrupo`), puro para o
+ * teste ler a forma medida sem rede. Aceita a v2 (`{ id, pn }`) e a v1
+ * (`{ id, phoneNumber }`); `id` em `@lid` vira `lid`, e o telefone sai em
+ * E.164 (`+<dígitos>`) — o MESMO formato do `group_sender` e das menções
+ * recebidas, para a lista e a bolha procurarem o contato pela mesma chave.
+ */
+export function lerParticipantesDoGrupo(
+  bruto: unknown,
+): Array<{ jid: string; lid: string | null; phone: string | null }> {
+  if (!Array.isArray(bruto)) return [];
+  const vistos = new Set<string>();
+  const lista: Array<{ jid: string; lid: string | null; phone: string | null }> = [];
+  for (const item of bruto) {
+    if (!item || typeof item !== "object") continue;
+    const o = item as Record<string, unknown>;
+    const id = typeof o.id === "string" ? o.id : null;
+    const m = id ? /^(\d{5,40})@(lid|c\.us|s\.whatsapp\.net)$/.exec(id) : null;
+    if (!m) continue;
+    const [, digitos, sufixo] = m as unknown as [string, string, string];
+    // O envio aceita `@lid` e `@c.us`; o `@s.whatsapp.net` da v1 é o mesmo
+    // telefone com outro sufixo.
+    const jid = sufixo === "lid" ? `${digitos}@lid` : `${digitos}@c.us`;
+    if (vistos.has(jid)) continue;
+    vistos.add(jid);
+    const pnBruto = typeof o.pn === "string" ? o.pn : typeof o.phoneNumber === "string" ? o.phoneNumber : null;
+    const pn = pnBruto ? /^(\d{8,15})@/.exec(pnBruto)?.[1] ?? null : null;
+    const telefoneDoId = sufixo === "lid" ? null : digitos.length >= 8 && digitos.length <= 15 ? digitos : null;
+    const telefone = pn ?? telefoneDoId;
+    lista.push({ jid, lid: sufixo === "lid" ? digitos : null, phone: telefone ? `+${telefone}` : null });
+  }
+  return lista;
+}
 
 /** Envelopes exatos observados/upstream; não há allowlist genérica de 409. */
 function knownSessionConflict(
@@ -547,6 +676,19 @@ export class WahaClient {
     }
   }
 
+  /**
+   * A recusa de um envio, com o código do WhatsApp lido do CORPO.
+   *
+   * `res.text()` num `!res.ok` é leitura única e barata — o corpo do erro do
+   * WAHA é um JSON curto. Falha ao ler o corpo não impede a recusa: o erro sai
+   * com `codigo: null` e o caminho genérico de antes (o envio não deixa de
+   * falhar por causa do diagnóstico).
+   */
+  private async recusaDoEnvio(res: Response): Promise<RecusaDoEnvioDoWhatsapp> {
+    const corpo = await res.text().catch(() => "");
+    return new RecusaDoEnvioDoWhatsapp(res.status, codigoDaRecusaNoCorpo(corpo));
+  }
+
   /** server/version é diagnóstico, nunca uma licença inventada pelo cliente. */
   async getServerVersion(): Promise<WahaServerCapabilities> {
     const res = await this.fetchComTeto(`${this.baseUrl}/api/server/version`, {
@@ -607,6 +749,16 @@ export class WahaClient {
     // Fork Axis: a base inclui webhook por sessão e proxy (configDeCriacao).
     const config: Record<string, unknown> = this.configDeCriacao();
     if (opcoes.guardarHistorico) config.noweb = { store: ACERVO_DO_HISTORICO };
+    // #4916: só entra quando a conexão TEM proxy (próprio ou herdado do padrão
+    // da empresa). Sem proxy, o corpo continua byte a byte o de sempre.
+    // O destino é conferido AQUI, onde o proxy entra na sessão, e não só em
+    // quem chama: o padrão da empresa e o `metadata` são graváveis por outros
+    // caminhos além da rota.
+    if (opcoes.proxy) {
+      const recusa = await recusaDoDestinoDoProxy(opcoes.proxy);
+      if (recusa) throw new ProxyRecusadoError(recusa);
+      config.proxy = proxyParaConfigDoWaha(opcoes.proxy);
+    }
     const res = await this.fetchComTeto(`${this.baseUrl}/api/sessions`, {
       method: "POST",
       headers: { "X-Api-Key": this.apiKey, "Content-Type": "application/json" },
@@ -651,7 +803,12 @@ export class WahaClient {
     const webhookFalta =
       this.webhookDaSessao !== null &&
       !diagnosticarWebhookDaSessao(creation.session.config, this.webhookDaSessao).conferido;
-    if (!creation.created && (!filtersCurrent || acervoFalta || webhookFalta)) {
+    // #4916: proxy trocado (ou removido) só vale na sessão existente pela
+    // convergência — `POST /api/sessions` não aplica config em sessão que já
+    // existe. `undefined` continua não tocando em nada.
+    const proxyFalta =
+      opcoes.proxy !== undefined && !proxyConfereNaConfig(creation.session.config, opcoes.proxy);
+    if (!creation.created && (!filtersCurrent || acervoFalta || webhookFalta || proxyFalta)) {
       await this.convergirConfigDaSessao(name, opcoes);
     }
     return this.startExistingSession(name);
@@ -760,6 +917,15 @@ export class WahaClient {
    * economia — trocar mensagem por byte é o negócio errado.
    */
   async convergirConfigDaSessao(name: string, opcoes: OpcoesDeAcervo = {}): Promise<boolean> {
+    // Mesma conferência de `createSession`: este PUT é o outro lugar onde um
+    // proxy entra na sessão. Recusado, nada é reescrito.
+    if (opcoes.proxy) {
+      const recusa = await recusaDoDestinoDoProxy(opcoes.proxy);
+      if (recusa) {
+        logger.warn("[waha] proxy recusado na conferência do destino; a config da sessão fica como está", { recusa });
+        return false;
+      }
+    }
     const url = `${this.baseUrl}/api/sessions/${encodeURIComponent(name)}`;
     try {
       const atual = await this.fetchComTeto(url, { headers: { "X-Api-Key": this.apiKey } });
@@ -823,10 +989,24 @@ export class WahaClient {
       const wh = this.webhookDaSessao;
       const webhook = wh ? diagnosticarWebhookDaSessao(sessao.config, wh) : null;
       const webhookConferido = !webhook || webhook.conferido;
+      // O proxy (#4916) segue a mesma régua: só PUT quando ele difere do que a
+      // sessão tem — e `undefined` nunca é "difere", para a reconexão de quem
+      // não usa proxy continuar sem restart.
+      // `null` = "sem proxy próprio". Com `WAHA_SESSION_PROXY` isso volta ao proxy da
+      // INSTALAÇÃO (o piso), nunca ao IP da VPS: só a criação o reinjetava, e apagar
+      // a chave aqui o perdia em todo start seguinte.
+      const daInstalacao = opcoes.proxy === null ? this.proxyDaSessao : null;
+      const proxyConferido =
+        opcoes.proxy === undefined ||
+        (!opcoes.forcarProxy &&
+          (daInstalacao
+            ? proxyDaInstalacaoConfere(sessao.config, daInstalacao)
+            : proxyConfereNaConfig(sessao.config, opcoes.proxy)));
       if (
         filtroConferido &&
         acervoEstaConferido(sessao.config, guardarHistorico) &&
-        webhookConferido
+        webhookConferido &&
+        proxyConferido
       )
         return true;
       const config: Record<string, unknown> = {
@@ -834,6 +1014,8 @@ export class WahaClient {
         ignore: { ...CHAVES_DO_FILTRO_FIXAS, groups: groupsAtual },
       };
       aplicarAcervoNaConfig(config, guardarHistorico);
+      if (daInstalacao) config.proxy = { ...daInstalacao };
+      else if (opcoes.proxy !== undefined) aplicarProxyNaConfig(config, opcoes.proxy);
       if (wh && webhook && !webhook.conferido) {
         config.webhooks = webhooksComODoCrm(sessao.config, wh);
         // O laço de retorno: o sumiço do webhook era invisível. Agora ele deixa
@@ -1016,6 +1198,34 @@ export class WahaClient {
    * mídia. Devolve o JSON cru: quem valida é o chamador, com o mesmo schema do
    * webhook (`wahaPayloadSchema`).
    */
+  /** Mensagens de TODAS as conversas numa janela de tempo (epoch em segundos), sem mídia. */
+  async listarMensagensRecentes(
+    session: string,
+    p: { desde: number; ate: number; limit: number; offset: number },
+  ): Promise<unknown[]> {
+    const url = new URL(`${this.baseUrl}/api/${encodeURIComponent(session)}/chats/all/messages`);
+    url.searchParams.set("filter.timestamp.gte", String(p.desde));
+    url.searchParams.set("filter.timestamp.lte", String(p.ate));
+    url.searchParams.set("limit", String(p.limit));
+    url.searchParams.set("offset", String(p.offset));
+    url.searchParams.set("downloadMedia", "false");
+    const res = await this.fetchComTeto(url, { headers: { "X-Api-Key": this.apiKey } });
+    if (!res.ok) throw new Error(`waha_recent_messages_${res.status}`);
+    const bruto = (await res.json().catch(() => null)) as unknown;
+    if (!Array.isArray(bruto)) throw new Error("waha_recent_messages_formato");
+    return bruto;
+  }
+
+  /** Uma mensagem com a mídia baixada: o mesmo formato que chega pelo webhook. */
+  async obterMensagem(session: string, chatId: string, messageId: string): Promise<unknown> {
+    const res = await this.fetchComTeto(
+      `${this.baseUrl}/api/${encodeURIComponent(session)}/chats/${encodeURIComponent(chatId)}/messages/${encodeURIComponent(messageId)}?downloadMedia=true`,
+      { headers: { "X-Api-Key": this.apiKey } },
+    );
+    if (!res.ok) throw new Error(`waha_message_${res.status}`);
+    return (await res.json()) as unknown;
+  }
+
   async listarMensagensDoChat(
     session: string,
     chatId: string,
@@ -1032,6 +1242,63 @@ export class WahaClient {
     if (!res.ok) throw new Error(`waha_chat_messages_${res.status}`);
     const bruto = (await res.json().catch(() => null)) as unknown;
     return Array.isArray(bruto) ? bruto : [];
+  }
+
+  /**
+   * Quem está no grupo — a lista de quem a equipe pode mencionar (#5879).
+   *
+   * `GET /api/{session}/groups/{id}/participants/v2`. Medido no WAHA 2026.11.1
+   * (NOWEB) num grupo real: um ARRAY de `{ id, pn, role }`, com `id` em
+   * `<dígitos>@lid` e o telefone à parte em `pn` (`<dígitos>@c.us`). A rota v1
+   * (`/participants`) devolve o mesmo com outros nomes (`phoneNumber` em
+   * `@s.whatsapp.net`, `admin`), e o leitor aceita as duas formas para não
+   * depender de qual delas o WAHA da instalação tem.
+   *
+   * O `jid` devolvido é o endereço que o envio passa em `mentions`: é o `id` do
+   * participante como veio. Item fora do formato é descartado um a um.
+   * LANÇA `waha_group_participants_<status>`, como os vizinhos.
+   */
+  async participantesDoGrupo(
+    session: string,
+    groupChatId: string,
+  ): Promise<Array<{ jid: string; lid: string | null; phone: string | null }>> {
+    const res = await this.fetchComTeto(
+      `${this.baseUrl}/api/${encodeURIComponent(session)}/groups/${encodeURIComponent(groupChatId)}/participants/v2`,
+      { headers: { "X-Api-Key": this.apiKey, Accept: "application/json" } },
+    );
+    if (!res.ok) throw new Error(`waha_group_participants_${res.status}`);
+    const bruto: unknown = await res.json().catch(() => null);
+    return lerParticipantesDoGrupo(bruto);
+  }
+
+  /**
+   * Lê o filtro de grupos da sessão. SÓ LEITURA — nunca escreve.
+   *
+   * Existe porque `GET /groups` vazio tem DUAS causas: o número não está em
+   * grupo nenhum, ou a sessão está com `ignore.groups` ligado e o NOWEB não
+   * popula o store de onde a lista sai (#5365). Sem esta leitura a tela não
+   * tem como distinguir as duas e acaba culpando o número.
+   *
+   * `null` = não deu para ler (WAHA fora do ar, resposta sem identidade):
+   * "não sei" NUNCA vira "o filtro está desligado", senão a tela voltaria a
+   * afirmar ausência sem prova.
+   */
+  async lerFiltroDeGrupos(name: string): Promise<{ ignoreGroups: boolean; storeEnabled: boolean } | null> {
+    const url = `${this.baseUrl}/api/sessions/${encodeURIComponent(name)}`;
+    try {
+      const res = await this.fetchComTeto(url, { headers: { "X-Api-Key": this.apiKey } });
+      if (!res.ok) return null;
+      const parsed = sessionSnapshotSchema.safeParse(await res.json().catch(() => null));
+      if (!parsed.success || parsed.data.name !== name) return null;
+      const ignore = parsed.data.config?.ignore;
+      const ignoreGroups =
+        typeof ignore === "object" && ignore !== null && !Array.isArray(ignore)
+          ? (ignore as Record<string, unknown>).groups === true
+          : false;
+      return { ignoreGroups, storeEnabled: storeDaSessao(parsed.data.config)?.enabled === true };
+    } catch {
+      return null;
+    }
   }
 
   /**
@@ -1109,6 +1376,73 @@ export class WahaClient {
       });
     });
     return { conversas, lidas: bruto.length };
+  }
+
+  /**
+   * As etiquetas do WhatsApp Business da sessão (#5296, saída 3).
+   *
+   * Endpoint medido na doc do provedor (disponível em todos os engines, NOWEB
+   * inclusive): `GET /api/{sessão}/labels`. A resposta traz, no MESMO lugar,
+   * as listas embutidas do aplicativo — quem separa etiqueta de negócio de
+   * "Não lidas"/"Grupos" é `etiquetasImportaveis` (`lib/contacts`), não este
+   * cliente. Aqui só se traduz o envelope e se recusa o que não é lista:
+   * resposta 200 que não é array lança, porque virar lista vazia faria a rota
+   * dizer "não há etiqueta" quando houve falha de formato.
+   */
+  async listarEtiquetasDoWhatsapp(session: string): Promise<EtiquetaDoWhatsappDoCanal[]> {
+    const res = await this.fetchComTeto(`${this.baseUrl}/api/${encodeURIComponent(session)}/labels`, {
+      headers: { "X-Api-Key": this.apiKey },
+    });
+    if (!res.ok) throw new Error(`waha_labels_${res.status}`);
+    const bruto = (await res.json().catch(() => null)) as unknown;
+    if (!Array.isArray(bruto)) throw new Error("waha_labels_invalido");
+    const etiquetas: EtiquetaDoWhatsappDoCanal[] = [];
+    for (const item of bruto) {
+      if (!item || typeof item !== "object") continue;
+      const o = item as Record<string, unknown>;
+      const id = typeof o.id === "string" ? o.id : typeof o.id === "number" ? String(o.id) : null;
+      const nome = typeof o.name === "string" ? o.name : null;
+      if (id === null || nome === null) continue;
+      etiquetas.push({
+        id,
+        nome,
+        tipo: typeof o.type === "number" ? o.type : null,
+        ativa: typeof o.isActive === "boolean" ? o.isActive : null,
+      });
+    }
+    return etiquetas;
+  }
+
+  /**
+   * Os JIDs das conversas de uma etiqueta (`GET /api/{sessão}/labels/{id}/chats`).
+   *
+   * O formato do item depende do engine, como no endpoint de chats: o id vem
+   * como string OU como `{ _serialized }`. Grupo e status são cortados aqui
+   * porque não são conversa 1:1 em NENHUM consumidor deste cliente; `@lid`
+   * passa, e quem decide que ele não tem telefone é o plano da importação.
+   */
+  async conversasDaEtiqueta(session: string, labelId: string): Promise<string[]> {
+    const res = await this.fetchComTeto(
+      `${this.baseUrl}/api/${encodeURIComponent(session)}/labels/${encodeURIComponent(labelId)}/chats`,
+      { headers: { "X-Api-Key": this.apiKey } },
+    );
+    if (!res.ok) throw new Error(`waha_etiqueta_${res.status}`);
+    const bruto = (await res.json().catch(() => null)) as unknown;
+    if (!Array.isArray(bruto)) throw new Error("waha_etiqueta_invalida");
+    const conversas: string[] = [];
+    for (const item of bruto) {
+      if (!item || typeof item !== "object") continue;
+      const o = item as Record<string, unknown>;
+      const id = o.id;
+      const chatId =
+        typeof id === "string" ? id
+        : id && typeof id === "object" && typeof (id as Record<string, unknown>)._serialized === "string"
+          ? ((id as Record<string, unknown>)._serialized as string)
+          : null;
+      if (!chatId || chatId.endsWith("@g.us") || chatId === "status@broadcast") continue;
+      conversas.push(chatId);
+    }
+    return conversas;
   }
 
   /**
@@ -1287,15 +1621,21 @@ export class WahaClient {
     return this.finishSession(name, "delete");
   }
 
-  async getSessionQr(name: string): Promise<{ qr?: string; status: string }> {
-    const res = await this.fetchComTeto(
-      `${this.baseUrl}/api/sessions/${encodeURIComponent(name)}`,
-      {
-        headers: { "X-Api-Key": this.apiKey },
-      },
-    );
+  /**
+   * `GET /api/sessions/{name}` — o QR (quando há) e o RETRATO do aparelho.
+   *
+   * `me` sai cru (`unknown`) porque é nele que vêm `reachoutTimelock` e
+   * `messageCapping`, os dois sinais de restrição a contatos novos (#5891).
+   * Quem os interpreta é `lerRestricaoDoNumero` (`./restricao-do-numero.ts`) —
+   * uma regra só, compartilhada com o `session.status` do webhook, que entrega
+   * os mesmos campos em `payload.data`.
+   */
+  async getSessionQr(name: string): Promise<{ qr?: string; status: string; me?: unknown }> {
+    const res = await this.fetchComTeto(`${this.baseUrl}/api/sessions/${encodeURIComponent(name)}`, {
+      headers: { "X-Api-Key": this.apiKey },
+    });
     if (!res.ok) throw new Error(`waha_${res.status}`);
-    return (await res.json()) as { qr?: string; status: string };
+    return (await res.json()) as { qr?: string; status: string; me?: unknown };
   }
 
   /**
@@ -1441,6 +1781,7 @@ export class WahaClient {
     chatId: string,
     text: string,
     replyTo?: string | null,
+    mentions?: readonly string[] | null,
   ): Promise<unknown> {
     const res = await this.fetchComTeto(`${this.baseUrl}/api/sendText`, {
       method: "POST",
@@ -1449,10 +1790,19 @@ export class WahaClient {
         "Content-Type": "application/json",
       },
       // Só entra quando existe: mandar `reply_to: null` é pedir para citar
-      // "nada", e a API não tem por que ser gentil com isso.
-      body: JSON.stringify({ session, chatId, text, ...(replyTo ? { reply_to: replyTo } : {}) }),
+      // "nada", e a API não tem por que ser gentil com isso. A mesma régua vale
+      // para `mentions` (#5879): lista vazia não vai, e o corpo de quem não
+      // menciona ninguém continua byte a byte o de antes.
+      body: JSON.stringify({
+        session,
+        chatId,
+        text,
+        ...(replyTo ? { reply_to: replyTo } : {}),
+        ...(mentions?.length ? { mentions: [...mentions] } : {}),
+      }),
     });
-    if (!res.ok) throw new Error(`waha_${res.status}`);
+    // `recusaDoEnvio` lê o CORPO: é lá que o código do WhatsApp (463/475) vem.
+    if (!res.ok) throw await this.recusaDoEnvio(res);
     return res.json();
   }
 
@@ -1713,7 +2063,7 @@ export class WahaClient {
       body: JSON.stringify({ session, chatId, contacts }),
     });
     if (!res.ok) {
-      throw new Error(`waha_${res.status}`);
+      throw await this.recusaDoEnvio(res);
     }
     return res.json();
   }
@@ -1737,7 +2087,7 @@ export class WahaClient {
       TETO_DE_MIDIA_MS,
     );
     if (!res.ok) {
-      throw new Error(`waha_${res.status}`);
+      throw await this.recusaDoEnvio(res);
     }
     return res.json();
   }

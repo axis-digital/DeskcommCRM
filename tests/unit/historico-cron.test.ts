@@ -77,6 +77,16 @@ vi.mock("@/lib/channels/historico/midia", () => ({
   prepararBackfillDeMidia: midiaEspiao.backfill,
   drenarMidiasPendentes: midiaEspiao.drenar,
 }));
+// O pareamento (Spec 32 / #87): só a passagem finalizada importa aqui. Dublê fiel ao real: só
+// `concluida`/`erro` passam pelo RPC; qualquer outro status volta como veio.
+const pareamentoEspiao = vi.hoisted(() => ({
+  finalizar: vi.fn(async (_admin: unknown, _org: string, _id: string, status: string) => status),
+  preparar: vi.fn(async (_admin: unknown, _org: string) => 0),
+}));
+vi.mock("@/lib/channels/historico/pareamento", () => ({
+  finalizarPassagemDoPareamento: pareamentoEspiao.finalizar,
+  prepararPareamentosAguardando: pareamentoEspiao.preparar,
+}));
 vi.mock("@/lib/channels/historico/avisos-da-queda", () => ({
   fecharAvisosDeClienteRespondido: vi.fn(async () => 0),
 }));
@@ -84,7 +94,7 @@ vi.mock("@/lib/supabase/admin", () => ({
   createAdminClient: () => ({
     from: (t: string) => {
       if (t !== "importacoes_de_historico") throw new Error(`tabela inesperada: ${t}`);
-      const consulta = (op: "select" | "update", payload?: Linha) => {
+      const consulta = (op: "select" | "update", payload?: Linha, colunas?: string) => {
         const filtros: Record<string, unknown> = {};
         const rodar = async () => {
           const alvo = h.tabela.filter((l) =>
@@ -98,7 +108,13 @@ vi.mock("@/lib/supabase/admin", () => ({
             return { data: alvo.map((l) => ({ id: l.id })), error: null };
           }
           h.selects.push({ ...filtros });
-          const copia = alvo.map((l) => ({ ...l }));
+          // Projeta como o PostgREST: só volta o que o `.select()` pediu (o embed `a:b!inner(..)` é `a`).
+          const pedidas = colunas?.split(",").map((c) => c.trim().split(":")[0] ?? "");
+          const copia = alvo.map((l) =>
+            pedidas
+              ? Object.fromEntries(pedidas.filter((c) => c in l).map((c) => [c, l[c]]))
+              : { ...l },
+          );
           h.aposSelect?.();
           return { data: copia, error: null };
         };
@@ -115,7 +131,10 @@ vi.mock("@/lib/supabase/admin", () => ({
         };
         return q;
       };
-      return { select: () => consulta("select"), update: (p: Linha) => consulta("update", p) };
+      return {
+        select: (c?: string) => consulta("select", undefined, c),
+        update: (p: Linha) => consulta("update", p),
+      };
     },
   }),
 }));
@@ -151,6 +170,7 @@ beforeEach(() => {
   midiaEspiao.drenar.mockClear();
   midiaEspiao.ordem.length = 0;
   auditEspiao.mockReset();
+  pareamentoEspiao.finalizar.mockClear();
   vi.useRealTimers();
 });
 
@@ -423,6 +443,46 @@ describe("cron da importação do histórico (#999)", () => {
       h.avancaCursor = true;
       await chamar();
       expect(h.rodadas).toHaveLength(PASSADAS_POR_CHAMADA);
+    });
+
+    it("importação do pareamento: TODA rodada, as extras também, passa pela finalização da passagem", async () => {
+      vi.useFakeTimers({ toFake: ["Date"] });
+      h.tabela = [linha("p", { origem: "pareamento" })];
+      h.avancaCursor = true;
+      h.avancoPorRodada = 2_000;
+      await chamar();
+      // A releitura entre as rodadas precisa devolver `origem`; sem ela a rodada extra
+      // pularia a finalização e a passagem concluída nunca seria reagendada.
+      expect(h.rodadas.length).toBeGreaterThan(1);
+      expect(pareamentoEspiao.finalizar).toHaveBeenCalledTimes(h.rodadas.length);
+    });
+
+    it("importação comum não passa pela finalização do pareamento", async () => {
+      vi.useFakeTimers({ toFake: ["Date"] });
+      h.tabela = [linha("a")];
+      h.avancaCursor = true;
+      h.avancoPorRodada = 2_000;
+      await chamar();
+      expect(h.rodadas.length).toBeGreaterThan(1);
+      expect(pareamentoEspiao.finalizar).not.toHaveBeenCalled();
+    });
+
+    it("pareamento que a finalização reagenda (volta a rodando) segue andando e não audita o fim", async () => {
+      vi.useFakeTimers({ toFake: ["Date"] });
+      h.tabela = [linha("p", { origem: "pareamento" })];
+      h.avancaCursor = true;
+      h.avancoPorRodada = 2_000;
+      h.statusDaRodada = { p: "concluida" };
+      // O RPC real devolve a importação a `rodando` na tabela e responde o novo estado.
+      pareamentoEspiao.finalizar.mockImplementation(async (_a, _o, id) => {
+        h.tabela.find((x) => x.id === id)!.status = "rodando";
+        return "rodando";
+      });
+      await chamar();
+      // A passagem concluída foi reagendada: a importação continua `rodando` e anda de novo.
+      expect(h.rodadas.length).toBeGreaterThan(1);
+      expect(auditEspiao).not.toHaveBeenCalled();
+      pareamentoEspiao.finalizar.mockImplementation(async (_a, _o, _i, status) => status);
     });
   });
 });

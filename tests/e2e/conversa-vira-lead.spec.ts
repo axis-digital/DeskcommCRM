@@ -76,6 +76,8 @@ async function mandarMensagem(page: Page, texto: string, id: string): Promise<nu
   const r = await page.request.post(`/api/v1/webhooks/waha/${creds.nascimento!.webhook_token}`, {
     data: {
       event: "message",
+      // O WAHA real manda `me` no envelope; a 9914 confirma o número do aparelho por ele.
+      me: { id: "5531900000100@c.us" },
       session: creds.nascimento!.session_name,
       payload: {
         id,

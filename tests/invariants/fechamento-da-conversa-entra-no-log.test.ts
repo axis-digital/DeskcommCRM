@@ -39,6 +39,7 @@ const ORG = "dddddddd-0000-4000-8000-000000000001";
 const VIZINHA = "dddddddd-0000-4000-8000-000000000002";
 const AGENTE = "dddddddd-1111-4000-8000-000000000001";
 const SESSAO = "dddddddd-2222-4000-8000-000000000001";
+const SESSAO_VIZINHA = "dddddddd-2222-4000-8000-000000000002";
 
 /** Uma conversa por caso, para um caso não consumir o cenário do vizinho. */
 const CONV = {
@@ -90,6 +91,10 @@ beforeAll(() => {
       insert into public.channel_sessions (id, organization_id, waha_session_name, webhook_secret_encrypted)
         values ('${SESSAO}', '${ORG}', 'fechamento-inv', '\\x00'::bytea);
     exception when unique_violation then null; end $fec$;
+    do $fec2$ begin
+      insert into public.channel_sessions (id, organization_id, waha_session_name, webhook_secret_encrypted)
+        values ('${SESSAO_VIZINHA}', '${VIZINHA}', 'fechamento-inv-vizinha', '\\x00'::bytea);
+    exception when unique_violation then null; end $fec2$;
     insert into public.contacts (id, organization_id, display_name)
       values ${Object.values(CONTATO)
         .map((c, i) => `('${c}', '${ORG}', 'Contato Fechamento ${i + 1}')`)
@@ -106,7 +111,7 @@ beforeAll(() => {
         .join(",\n             ")}
       on conflict do nothing;
     insert into public.conversations (id, organization_id, contact_id, channel_session_id, status)
-      values ('${CONV_VIZINHA}', '${VIZINHA}', '${CONTATO_VIZINHO}', '${SESSAO}', 'open')
+      values ('${CONV_VIZINHA}', '${VIZINHA}', '${CONTATO_VIZINHO}', '${SESSAO_VIZINHA}', 'open')
       on conflict do nothing;
     -- Estado limpo mesmo se o arquivo rodar duas vezes no mesmo banco: as
     -- conversas voltam a 'open' (menos a do caso 3, que nasce encerrada) e os

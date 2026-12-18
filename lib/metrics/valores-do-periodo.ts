@@ -60,6 +60,11 @@ export interface NegocioComValor {
   value_cents?: number | null;
   recurring_value_cents?: number | null;
   recurring_period?: string | null;
+  /**
+   * Negócio classificado como NÃO comercial (#4191): o desfecho `won` antigo dele não é
+   * venda e não entra em nenhuma parcela. Ausente/nulo = comercial.
+   */
+  nao_comercial_em?: string | null;
 }
 
 /** Uma das duas parcelas do período. */
@@ -140,6 +145,7 @@ export function separarValoresDoPeriodo(entrada: {
   let negociosComRecorrencia = 0;
 
   for (const negocio of entrada.negocios) {
+    if (negocio.nao_comercial_em) continue;
     if (!ganhoNaJanela(negocio, de, ate)) continue;
 
     const moeda = negocio.currency?.trim() || reserva;

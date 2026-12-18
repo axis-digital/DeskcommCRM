@@ -20,4 +20,20 @@ describe("installed version remains visible beside the update notice", () => {
     render(<VersionFooter collapsed={false} />);
     expect(screen.getByText(/1\.2\.0/)).toBeTruthy();
   });
+
+  // Fork Axis: o rodapé mostra só "Versão X.Y.Z" mesmo numa instalação
+  // personalizada (decisão do dono, 07/12/2026). A tela de Atualização
+  // continua dizendo "Personalizada"; ver docs/axis-fork.md.
+  it("shows only the version in a customized installation, without the customized suffix", () => {
+    state.data.update_available = false;
+    const comIdentidade = state.data as typeof state.data & { identity?: unknown };
+    comIdentidade.identity = { status: "confirmed", customized: true };
+    try {
+      render(<VersionFooter collapsed={false} />);
+      expect(screen.getByText("Versão 1.2.0")).toBeTruthy();
+      expect(screen.queryByText(/Personalizada/)).toBeNull();
+    } finally {
+      delete comIdentidade.identity;
+    }
+  });
 });

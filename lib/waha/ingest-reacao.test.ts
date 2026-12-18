@@ -96,6 +96,7 @@ function bancoDeMentira(preexistentes: Array<Partial<LinhaMessage>> = []): Duplo
   const messages: LinhaMessage[] = preexistentes.map((m, i) => ({
     id: `pre-${i + 1}`,
     organization_id: "org-1",
+    channel_session_id: "sessao-1",
     conversation_id: "conversa-1",
     contact_id: "contato-1",
     external_id: null,
@@ -196,11 +197,16 @@ function bancoDeMentira(preexistentes: Array<Partial<LinhaMessage>> = []): Duplo
             const externo = linha.external_id as string | null;
             const colide =
               externo !== null &&
-              messages.some((m) => m.organization_id === linha.organization_id && m.external_id === externo);
+              messages.some(
+                (m) =>
+                  m.organization_id === linha.organization_id &&
+                  m.channel_session_id === linha.channel_session_id &&
+                  m.external_id === externo,
+              );
             if (colide) {
               return {
                 data: null,
-                error: { code: "23505", message: 'duplicate key value violates "messages_org_external_id_unique"' },
+                error: { code: "23505", message: 'duplicate key value violates "messages_org_session_external_id_unique"' },
               };
             }
             const nova = { id: `msg-${messages.length + 1}`, ...linha } as LinhaMessage;
@@ -224,6 +230,9 @@ function bancoDeMentira(preexistentes: Array<Partial<LinhaMessage>> = []): Duplo
         const encadeavel = {
           eq(coluna: string, valor: unknown) {
             cadeia.eq(coluna, valor);
+            return encadeavel;
+          },
+          lte() {
             return encadeavel;
           },
           then(ok: (v: unknown) => unknown) {
@@ -276,6 +285,7 @@ const BOLHA_DA_IA: Partial<LinhaMessage> = {
   id: "msg-ia",
   conversation_id: "conversa-1",
   contact_id: "contato-1",
+    channel_session_id: "sessao-1",
   external_id: ALVO_BARE,
   direction: "outbound",
   body: "era o programa A ou B?",
@@ -460,6 +470,7 @@ describe("emoji vazio = reação REMOVIDA: apaga a anterior do MESMO autor (#279
     organization_id: "org-1",
     conversation_id: "conversa-1",
     contact_id: "contato-1",
+    channel_session_id: "sessao-1",
     type: "reaction",
     direction: "inbound",
     external_id: null,

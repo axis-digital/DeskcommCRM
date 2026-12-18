@@ -41,6 +41,11 @@
  * os dois saem do PRÓPRIO alvo, então uma reação em grupo cai na conversa do
  * grupo sem precisar de caminho separado.
  *
+ * O alvo é procurado SÓ no canal que recebeu a reação. Com dois números da mesma
+ * organização numa conversa, cada um tem a sua cópia; ligar na do outro gravaria
+ * linha com canal diferente do da conversa, que o banco recusa
+ * (`trg_canal_ativo_no_vinculo`) — e a recusa viraria laço de reentrega.
+ *
  * ─── O autor, e por que ele é só para a remoção ─────────────────────────────
  *
  * `author` é a identidade do autor DENTRO DO CANAL (o jid no WAHA, o `wa_id`
@@ -125,6 +130,7 @@ export async function gravarReacaoDeMensagem(
       .from("messages")
       .select("id, conversation_id, contact_id, external_id")
       .eq("organization_id", args.organizationId)
+      .eq("channel_session_id", args.channelSessionId)
       .in("external_id", args.candidatosDoAlvo)
       .limit(1)
       .maybeSingle();
@@ -135,6 +141,7 @@ export async function gravarReacaoDeMensagem(
       .from("messages")
       .select("id, conversation_id, contact_id, external_id")
       .eq("organization_id", args.organizationId)
+      .eq("channel_session_id", args.channelSessionId)
       .like("external_id", `%\\${args.sufixoDoAlvo}`)
       .limit(1)
       .maybeSingle();
@@ -179,7 +186,10 @@ export async function gravarReacaoDeMensagem(
         .eq("reply_to_message_id", alvo.id)
         // Caminho jsonb: o autor mora em `metadata.reaction.author`. Linha sem
         // a chave vira NULL no `->>` e não casa — que é o comportamento certo.
-        .eq("metadata->reaction->>author", args.author);
+        .eq("metadata->reaction->>author", args.author)
+        // Só o que já existia quando o autor removeu: o reenvio pode entregar
+        // esta remoção horas depois, quando já há uma reação mais nova.
+        .lte("sent_at", args.sentAt);
       if (error) return { status: "falha", motivo: `remocao: ${error.message ?? ""}`.trim(), codigo: error.code ?? null };
     } catch (err) {
       return { status: "falha", motivo: `remocao: ${err instanceof Error ? err.message : "erro"}`, codigo: null };

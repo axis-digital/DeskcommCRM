@@ -1,0 +1,8 @@
+ RUN  v4.1.11 /root/worktrees/deskcomm-whatsapp-persistencia
+
+
+ Test Files  3 passed (3)
+      Tests  46 passed (46)
+   Start at  00:21:59
+   Duration  6.62s (transform 4.04s, setup 528ms, import 6.62s, tests 140ms, environment 1.63s)
+

@@ -411,16 +411,34 @@ export function montarPares(
   ];
 }
 
-/** Formatação para tela. `null` é "—" — nunca "0". */
-export function formatarMedida(m: Medida): string {
+/** Idioma de número quando quem chama não informa o da interface. */
+const LOCALE_PADRAO = "pt-BR";
+
+/** Uma casa decimal, no idioma pedido: `21,3` em pt-BR, `21.3` em en. */
+function umaCasa(valor: number, locale: string, estilo: "decimal" | "percent"): string {
+  return new Intl.NumberFormat(locale, {
+    style: estilo,
+    minimumFractionDigits: 1,
+    maximumFractionDigits: 1,
+  }).format(valor);
+}
+
+/**
+ * Formatação para tela. `null` é "—" — nunca "0".
+ *
+ * `locale` é o idioma da interface (`useIdioma()` no ponto de renderização): esta
+ * função é pura e não o conhece. O padrão é pt-BR porque `toFixed(1)` imprimia
+ * `21.3%` — ponto decimal — para o operador brasileiro.
+ */
+export function formatarMedida(m: Medida, locale: string = LOCALE_PADRAO): string {
   if (m.valor === null || !Number.isFinite(m.valor)) return "—";
   switch (m.unidade) {
     case "razao":
-      return `${(m.valor * 100).toFixed(1)}%`;
+      return umaCasa(m.valor, locale, "percent");
     case "segundos":
       return formatarDuracao(m.valor);
     case "media":
-      return m.valor.toFixed(1);
+      return umaCasa(m.valor, locale, "decimal");
     case "contagem":
       return String(Math.round(m.valor));
   }

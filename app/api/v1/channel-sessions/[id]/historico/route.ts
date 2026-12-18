@@ -13,7 +13,11 @@ import {
   previaDaAnaliseDoHistoricoSchema,
   type PreviaDaAnaliseDoHistorico,
 } from "@/lib/channels/historico/analise";
-import { calcularPrevia, lerSessaoDoHistorico, type SessaoDoHistorico } from "@/lib/channels/historico/previa";
+import {
+  calcularPrevia,
+  lerSessaoDoHistorico,
+  type SessaoDoHistorico,
+} from "@/lib/channels/historico/previa";
 import { requireSupportWrite } from "@/lib/impersonate/support";
 import { logger } from "@/lib/logger";
 import { createAdminClient } from "@/lib/supabase/admin";
@@ -56,11 +60,17 @@ async function sessaoOuFalha(
 ): Promise<{ sessao: SessaoDoHistorico } | { resposta: Response }> {
   try {
     const sessao = await lerSessaoDoHistorico(db, orgId, id);
-    if (!sessao) return { resposta: fail("not_found", "Canal não encontrado.", 404, { requestId }) };
+    if (!sessao)
+      return { resposta: fail("not_found", "Canal não encontrado.", 404, { requestId }) };
     return { sessao };
   } catch (err) {
-    logger.error("[historico] leitura da sessão falhou", { requestId, detail: err instanceof Error ? err.message : "erro" });
-    return { resposta: fail("internal_error", "Não foi possível ler o canal.", 500, { requestId }) };
+    logger.error("[historico] leitura da sessão falhou", {
+      requestId,
+      detail: err instanceof Error ? err.message : "erro",
+    });
+    return {
+      resposta: fail("internal_error", "Não foi possível ler o canal.", 500, { requestId }),
+    };
   }
 }
 
@@ -101,7 +111,11 @@ const EM_ANDAMENTO = ["aguardando", "rodando"] as const;
 /** De onde cada ação pode partir, para onde vai e o que audita. */
 const TRANSICOES = {
   importar: { de: ["previa"], para: "rodando", acao: "channel.historico_import_started" },
-  cancelar: { de: ["previa", "rodando", "erro", "aguardando"], para: "cancelada", acao: "channel.historico_import_cancelled" },
+  cancelar: {
+    de: ["previa", "rodando", "erro", "aguardando"],
+    para: "cancelada",
+    acao: "channel.historico_import_cancelled",
+  },
   retomar: { de: ["erro"], para: "rodando", acao: "channel.historico_import_resumed" },
 } as const satisfies Record<string, { de: readonly string[]; para: string; acao: AuditAction }>;
 
@@ -165,7 +179,11 @@ export async function GET(req: NextRequest, { params }: Context): Promise<Respon
     return lerHistorico(authz.supabase, authz.organizationId, (await params).id, requestId);
   }
 
-  const auth = await requireRole("admin", { requestId, resource: "channel_sessions", allowPlatformAdmin: "leitura" });
+  const auth = await requireRole("admin", {
+    requestId,
+    resource: "channel_sessions",
+    allowPlatformAdmin: "leitura",
+  });
   if (!auth.ok) return auth.response;
   return lerHistorico(createAdminClient(), auth.org.orgId, (await params).id, requestId);
 }
@@ -176,7 +194,8 @@ async function lerHistorico(
   id: string,
   requestId: string,
 ): Promise<Response> {
-  if (!z.uuid().safeParse(id).success) return fail("validation_failed", "Canal inválido.", 422, { requestId });
+  if (!z.uuid().safeParse(id).success)
+    return fail("validation_failed", "Canal inválido.", 422, { requestId });
   const lida = await sessaoOuFalha(db, organizationId, id, requestId);
   if ("resposta" in lida) return lida.resposta;
   const { sessao } = lida;
@@ -185,11 +204,12 @@ async function lerHistorico(
     .select("*")
     .eq("organization_id", organizationId)
     .eq("channel_session_id", id)
-    .eq("origem", "manual")
+    .in("origem", ["manual", "pareamento"])
     .order("created_at", { ascending: false })
     .limit(1)
     .maybeSingle();
-  if (error) return fail("internal_error", "Não foi possível ler a importação.", 500, { requestId });
+  if (error)
+    return fail("internal_error", "Não foi possível ler a importação.", 500, { requestId });
   const { data: daQueda, error: erroDaQueda } = await db
     .from(TABELA)
     .select("*")
@@ -200,7 +220,8 @@ async function lerHistorico(
     .order("created_at", { ascending: false })
     .limit(1)
     .maybeSingle();
-  if (erroDaQueda) return fail("internal_error", "Não foi possível ler a importação.", 500, { requestId });
+  if (erroDaQueda)
+    return fail("internal_error", "Não foi possível ler a importação.", 500, { requestId });
   let analise: Record<string, number> | null = null;
   let previaAnalise: PreviaDaAnaliseDoHistorico | null = null;
   if (data && (data as { status?: string }).status === "concluida") {
@@ -209,7 +230,8 @@ async function lerHistorico(
       p_org: organizationId,
       p_importacao: importacaoId,
     });
-    if (erroDoResumo) return fail("internal_error", "Não foi possível ler a análise.", 500, { requestId });
+    if (erroDoResumo)
+      return fail("internal_error", "Não foi possível ler a análise.", 500, { requestId });
     analise = (resumo ?? null) as Record<string, number> | null;
     // A contagem e a estimativa que a tela mostra ANTES da confirmação. Durante
     // uma rodada a tela repete o GET a cada 10 s e não oferece rodada nova:
@@ -217,7 +239,8 @@ async function lerHistorico(
     const analisando = (analise?.pending ?? 0) + (analise?.running ?? 0) > 0;
     if (!analisando) {
       const lida = await lerPreviaDaAnalise(db, organizationId, importacaoId);
-      if ("erro" in lida) return fail("internal_error", "Não foi possível ler a análise.", 500, { requestId });
+      if ("erro" in lida)
+        return fail("internal_error", "Não foi possível ler a análise.", 500, { requestId });
       previaAnalise = lida.previa;
     }
   }
@@ -239,7 +262,10 @@ async function lerHistorico(
     .eq("organization_id", organizationId)
     .eq("channel_session_id", id)
     .maybeSingle();
-  const acumulado = doCanal as { baixadas?: number | string | null; indisponiveis?: number | string | null } | null;
+  const acumulado = doCanal as {
+    baixadas?: number | string | null;
+    indisponiveis?: number | string | null;
+  } | null;
   const midias = {
     pendentes: erroDasPendentes ? null : (pendentes ?? 0),
     baixadas: erroDoCanal ? null : Number(acumulado?.baixadas ?? 0),
@@ -262,12 +288,18 @@ export async function POST(req: NextRequest, { params }: Context): Promise<Respo
   const supportDenied = await requireSupportWrite();
   if (supportDenied) return supportDenied;
   const requestId = randomUUID();
-  const auth = await requireRole("admin", { requestId, resource: "channel_sessions", allowPlatformAdmin: true });
+  const auth = await requireRole("admin", {
+    requestId,
+    resource: "channel_sessions",
+    allowPlatformAdmin: true,
+  });
   if (!auth.ok) return auth.response;
   const { id } = await params;
-  if (!z.uuid().safeParse(id).success) return fail("validation_failed", "Canal inválido.", 422, { requestId });
+  if (!z.uuid().safeParse(id).success)
+    return fail("validation_failed", "Canal inválido.", 422, { requestId });
   const parsed = corpo.safeParse(await req.json().catch(() => null));
-  if (!parsed.success) return fail("validation_failed", "Pedido de importação inválido.", 422, { requestId });
+  if (!parsed.success)
+    return fail("validation_failed", "Pedido de importação inválido.", 422, { requestId });
 
   const orgId = auth.org.orgId;
   const admin = createAdminClient();
@@ -287,18 +319,31 @@ export async function POST(req: NextRequest, { params }: Context): Promise<Respo
 
   const pedido = parsed.data;
   if (pedido.acao === "previa") {
-    if (!sessao.guardarHistorico || !sessao.nomeNoCanal) return fail("state_conflict", ACERVO_DESLIGADO, 409, { requestId });
+    if (!sessao.guardarHistorico || !sessao.nomeNoCanal)
+      return fail("state_conflict", ACERVO_DESLIGADO, 409, { requestId });
     // Com uma `rodando` (ou a da queda, `aguardando`) no número, a prévia nova
     // viraria a mais recente no GET e esconderia a que está andando. Duas abas.
     const andamento = await haImportacaoEmAndamento(admin, orgId, id);
-    if ("erro" in andamento) return fail("internal_error", "Não foi possível ler a importação.", 500, { requestId });
-    if (andamento.ocupado) return fail("state_conflict", "Já há uma importação em andamento neste número.", 409, { requestId });
+    if ("erro" in andamento)
+      return fail("internal_error", "Não foi possível ler a importação.", 500, { requestId });
+    if (andamento.ocupado)
+      return fail("state_conflict", "Já há uma importação em andamento neste número.", 409, {
+        requestId,
+      });
     let previa;
     try {
       previa = await calcularPrevia(admin, orgId, pedido.escopo, sessao.nomeNoCanal, pedido.dias);
     } catch (err) {
-      logger.warn("[historico] prévia falhou", { requestId, detail: err instanceof Error ? err.message : "erro" });
-      return fail("channel_unavailable", "O servidor do canal não respondeu. Tente de novo em instantes.", 502, { requestId });
+      logger.warn("[historico] prévia falhou", {
+        requestId,
+        detail: err instanceof Error ? err.message : "erro",
+      });
+      return fail(
+        "channel_unavailable",
+        "O servidor do canal não respondeu. Tente de novo em instantes.",
+        502,
+        { requestId },
+      );
     }
     const { data, error } = await admin
       .from(TABELA)
@@ -313,9 +358,14 @@ export async function POST(req: NextRequest, { params }: Context): Promise<Respo
       } as never)
       .select("*")
       .single();
-    if (error || !data) return fail("internal_error", "Não foi possível gravar a prévia.", 500, { requestId });
+    if (error || !data)
+      return fail("internal_error", "Não foi possível gravar a prévia.", 500, { requestId });
     const importacao = data as { id: string };
-    auditar("channel.historico_previa", { importacao_id: importacao.id, dias: pedido.dias, previa });
+    auditar("channel.historico_previa", {
+      importacao_id: importacao.id,
+      dias: pedido.dias,
+      previa,
+    });
     return ok({ importacao }, { requestId });
   }
 
@@ -327,27 +377,39 @@ export async function POST(req: NextRequest, { params }: Context): Promise<Respo
       .eq("organization_id", orgId)
       .eq("channel_session_id", id)
       .maybeSingle();
-    if (erroDaImportacao) return fail("internal_error", "Não foi possível ler a importação.", 500, { requestId });
+    if (erroDaImportacao)
+      return fail("internal_error", "Não foi possível ler a importação.", 500, { requestId });
     if (!importacao) return fail("not_found", "Importação não encontrada.", 404, { requestId });
     if (importacao.status !== "concluida" || importacao.origem !== "manual") {
-      return fail("invalid_state_transition", "Somente uma importação manual concluída pode ser analisada.", 409, { requestId });
+      return fail(
+        "invalid_state_transition",
+        "Somente uma importação manual concluída pode ser analisada.",
+        409,
+        { requestId },
+      );
     }
     const lida = await lerPreviaDaAnalise(admin, orgId, pedido.importacaoId);
-    if ("erro" in lida) return fail("internal_error", "Não foi possível ler a análise.", 500, { requestId });
+    if ("erro" in lida)
+      return fail("internal_error", "Não foi possível ler a análise.", 500, { requestId });
     const { previa } = lida;
     // Uma rodada por vez: duas abas (ou dois cliques) somariam duas rodadas e
     // furariam o teto que o administrador confirmou.
     if (previa.em_andamento > 0) {
-      return fail("state_conflict", "Uma rodada de análise ainda está em andamento.", 409, { requestId });
+      return fail("state_conflict", "Uma rodada de análise ainda está em andamento.", 409, {
+        requestId,
+      });
     }
     if (previa.nesta_rodada === 0) {
-      return fail("state_conflict", "Não há clientes para analisar nesta importação.", 409, { requestId });
+      return fail("state_conflict", "Não há clientes para analisar nesta importação.", 409, {
+        requestId,
+      });
     }
     const { data: resumo, error: erroDoResumo } = await admin.rpc("fn_resumo_historico_analise", {
       p_org: orgId,
       p_importacao: pedido.importacaoId,
     });
-    if (erroDoResumo) return fail("internal_error", "Não foi possível ler a análise.", 500, { requestId });
+    if (erroDoResumo)
+      return fail("internal_error", "Não foi possível ler a análise.", 500, { requestId });
     // O limite é o que o administrador confirmou. Se a contagem cresceu desde a
     // tela, o excedente fica para a próxima rodada; se diminuiu, vai o que há.
     const { data: enfileiradas, error } = await admin.rpc("fn_enqueue_historico_analise", {
@@ -355,13 +417,17 @@ export async function POST(req: NextRequest, { params }: Context): Promise<Respo
       p_importacao: pedido.importacaoId,
       p_limite: pedido.clientesConfirmados,
     });
-    if (error) return fail("internal_error", "Não foi possível iniciar a análise.", 500, { requestId });
+    if (error)
+      return fail("internal_error", "Não foi possível iniciar a análise.", 500, { requestId });
     const clientesNaRodada = Number(enfileiradas ?? 0);
     auditar("channel.historico_analysis_started", {
       importacao_id: pedido.importacaoId,
       clientes_confirmados: pedido.clientesConfirmados,
       clientes_na_rodada: clientesNaRodada,
-      clientes_para_a_proxima_rodada: Math.max(previa.nesta_rodada + previa.restantes - clientesNaRodada, 0),
+      clientes_para_a_proxima_rodada: Math.max(
+        previa.nesta_rodada + previa.restantes - clientesNaRodada,
+        0,
+      ),
       pulados_por_recusa_de_ia: previa.pulados_recusa,
       pulados_por_estado_mais_novo: previa.pulados_mais_novos,
       teto_da_rodada: TETO_DE_CLIENTES_POR_RODADA,
@@ -382,14 +448,24 @@ export async function POST(req: NextRequest, { params }: Context): Promise<Respo
   // Com a recuperação da queda aberta, a manual espera: a da queda já tem a vez.
   if (pedido.acao === "importar") {
     const andamento = await haImportacaoEmAndamento(admin, orgId, id);
-    if ("erro" in andamento) return fail("internal_error", "Não foi possível ler a importação.", 500, { requestId });
-    if (andamento.ocupado) return fail("state_conflict", "Já há uma importação em andamento neste número.", 409, { requestId });
+    if ("erro" in andamento)
+      return fail("internal_error", "Não foi possível ler a importação.", 500, { requestId });
+    if (andamento.ocupado)
+      return fail("state_conflict", "Já há uma importação em andamento neste número.", 409, {
+        requestId,
+      });
   }
   const daImportacao = () =>
-    admin.from(TABELA).select("id, status").eq("id", pedido.importacaoId).eq("organization_id", orgId).eq("channel_session_id", id);
+    admin
+      .from(TABELA)
+      .select("id, status")
+      .eq("id", pedido.importacaoId)
+      .eq("organization_id", orgId)
+      .eq("channel_session_id", id);
 
   const { data: atual, error: erroDeLeitura } = await daImportacao().maybeSingle();
-  if (erroDeLeitura) return fail("internal_error", "Não foi possível ler a importação.", 500, { requestId });
+  if (erroDeLeitura)
+    return fail("internal_error", "Não foi possível ler a importação.", 500, { requestId });
   if (!atual) return fail("not_found", "Importação não encontrada.", 404, { requestId });
 
   const patch: Record<string, unknown> = { status: t.para, updated_at: new Date().toISOString() };
@@ -404,14 +480,22 @@ export async function POST(req: NextRequest, { params }: Context): Promise<Respo
     .select("*");
   if (error) {
     if ((error as { code?: string }).code === "23505") {
-      return fail("state_conflict", "Já há uma importação em andamento neste número.", 409, { requestId });
+      return fail("state_conflict", "Já há uma importação em andamento neste número.", 409, {
+        requestId,
+      });
     }
     return fail("internal_error", "Não foi possível mudar a importação.", 500, { requestId });
   }
   const importacao = (mudadas ?? [])[0] as { id: string; status: string } | undefined;
   if (!importacao) {
-    return fail("invalid_state_transition", "Esta importação não pode mais fazer isso.", 409, { requestId });
+    return fail("invalid_state_transition", "Esta importação não pode mais fazer isso.", 409, {
+      requestId,
+    });
   }
-  auditar(t.acao, { importacao_id: importacao.id, de: (atual as { status: string }).status, para: t.para });
+  auditar(t.acao, {
+    importacao_id: importacao.id,
+    de: (atual as { status: string }).status,
+    para: t.para,
+  });
   return ok({ importacao }, { requestId });
 }

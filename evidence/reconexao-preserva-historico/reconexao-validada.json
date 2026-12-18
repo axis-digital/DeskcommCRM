@@ -1,0 +1,45 @@
+{
+  "source": "synthetic fixtures; real browser, app, Supabase and HTTP transport",
+  "physical_whatsapp_pairing": false,
+  "original_channel_id": "bd3d4a3b-8085-445b-9b62-a4354079a27e",
+  "temporary_channel_id": "5f8c8d4d-b00c-43cd-a2a0-96b7b77fcec9",
+  "conversations_after_inbound_before_poll": [
+    {
+      "id": "298dfb64-7598-46a3-a234-111ddb704010",
+      "channel_session_id": "bd3d4a3b-8085-445b-9b62-a4354079a27e"
+    }
+  ],
+  "historic_message": {
+    "id": "4fd58787-af10-445e-bd6e-16aaff793493",
+    "conversation_id": "298dfb64-7598-46a3-a234-111ddb704010",
+    "channel_session_id": "bd3d4a3b-8085-445b-9b62-a4354079a27e",
+    "body": "Histórico preservado antes de remover"
+  },
+  "new_message": {
+    "conversation_id": "298dfb64-7598-46a3-a234-111ddb704010",
+    "channel_session_id": "bd3d4a3b-8085-445b-9b62-a4354079a27e"
+  },
+  "agent_id": "a31c8d69-8354-4f9e-b143-38e259776a58",
+  "router_id": "3296ac9a-f172-4457-806b-a675b64a2c6f",
+  "group_id": "95c40d84-9cb0-451c-b3ca-ee54c0456994",
+  "replayed_message": {
+    "conversation_id": "298dfb64-7598-46a3-a234-111ddb704010",
+    "channel_session_id": "bd3d4a3b-8085-445b-9b62-a4354079a27e"
+  },
+  "replay_status": "processed",
+  "transport_config_before_explicit_restore_start": {
+    "noweb": {
+      "store": {
+        "enabled": true,
+        "fullSync": true
+      }
+    },
+    "ignore": {
+      "status": true,
+      "broadcast": true,
+      "channels": true,
+      "groups": false
+    }
+  },
+  "verified_at": "2026-12-05T03:28:35.352Z"
+}

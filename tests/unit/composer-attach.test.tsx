@@ -10,13 +10,13 @@ const uploadResult = {
   kind: "image" as const,
 };
 const uploadMock = vi.fn(async () => uploadResult);
-const sendMock = vi.fn();
+const sendMock = vi.fn().mockResolvedValue(undefined);
 
 vi.mock("@/hooks/inbox/useUploadMedia", () => ({
   useUploadMedia: () => ({ mutateAsync: uploadMock, isPending: false }),
 }));
 vi.mock("@/hooks/inbox/useSendMessage", () => ({
-  useSendMessage: () => ({ mutate: sendMock, isPending: false }),
+  useSendMessage: () => ({ mutate: sendMock, mutateAsync: sendMock, isPending: false }),
 }));
 const enviarMock = vi.fn();
 vi.mock("@/hooks/inbox/useEnviosDeMidia", () => ({

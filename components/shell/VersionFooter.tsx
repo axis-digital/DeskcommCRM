@@ -25,10 +25,11 @@ export function VersionFooter({
   if (!data) return null;
 
   const label = data.current_version.replace(/^v/i, "");
-  const personalizada = data.identity?.customized === true;
-  const titulo = label
-    ? `${t("Versão")} ${label}${personalizada ? ` · ${t("Personalizada")}` : ""}`
-    : t("Versão ainda não confirmada");
+  // Fork Axis: só "Versão X.Y.Z", sem "· Personalizada", mesmo quando a
+  // identidade diz `customized` (decisão do dono, 07/12/2026). A tela de
+  // Atualização continua mostrando "Personalizada", e a rota de atualização
+  // continua recusando trocar a imagem. Ver docs/axis-fork.md.
+  const titulo = label ? `${t("Versão")} ${label}` : t("Versão ainda não confirmada");
   // Só acende quando existe versão nova de verdade. `off_release` sozinho não
   // conta: uma instalação de desenvolvimento sem versão publicada mais nova
   // ficava com o ponto pulsando pra sempre, e o texto "Nova versão · " com o

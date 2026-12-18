@@ -194,8 +194,17 @@ function bancadaSQL(b: Ids, relogioA: string, relogioB: string): string {
 
 /** A fala do vendedor — a mensagem que dispara o gatilho (ou não, pelo `when`). */
 function mensagemSQL(b: Ids, m: Mensagem): string {
+  // O caso (10) FALSIFICA de propósito uma linha de `messages` de uma organização presa à
+  // conversa e ao canal de outra, para provar que o gatilho de atividade (0686) filtra por
+  // tenant por conta própria. Desde a 9914 o banco recusa esse vínculo já no INSERT
+  // (`channel_identity_invalid`); desligar `trg_canal_ativo_no_vinculo` — dentro da transação
+  // da bancada, que é revertida — mantém o que este caso mede: o gatilho de atividade, e não
+  // a trava de vínculo, é quem não deixa o envio atravessar o tenant.
+  const semTravaDeVinculo = m.organizacaoDeOutra
+    ? "alter table public.messages disable trigger trg_canal_ativo_no_vinculo;\n    "
+    : "";
   return `
-    insert into public.messages
+    ${semTravaDeVinculo}insert into public.messages
       (organization_id, conversation_id, channel_session_id, contact_id, type, direction, status, sent_via, created_at, metadata)
     values ('${m.organizacaoDeOutra ? b.outraOrg : b.org}', '${b.conversa}', '${b.sessao}', '${b.contato}',
             '${m.type ?? "text"}', '${m.direction ?? "outbound"}', 'sent', '${m.sentVia ?? "user"}',

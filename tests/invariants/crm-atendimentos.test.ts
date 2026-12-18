@@ -125,6 +125,33 @@ describe("CRM → Atendimentos — transações e isolamento", () => {
     expect(comercial(lead)).toBe(antes);
   });
 
+  it("classificação repetida com motivo ou categoria DIFERENTE perde a corrida (409), idêntica é idempotente", () => {
+    // Duas pessoas leram o negócio como comercial. A primeira classifica; a segunda chega
+    // DEPOIS da trava, com outro motivo/categoria: não pode receber sucesso `ja_estava`.
+    const lead = negocio(90);
+    classificar(lead, "suporte", "Suporte de teste");
+    expect(() => classificar(lead, "financeiro", "Suporte de teste")).toThrow(/atendimento_stale/);
+    expect(() => classificar(lead, "suporte", "Outro motivo")).toThrow(/atendimento_stale/);
+    expect(lastLine(sql(`select nao_comercial_tipo || '|' || nao_comercial_motivo from public.crm_leads where id='${lead}';`)))
+      .toBe("suporte|Suporte de teste");
+    expect(classificar(lead, "suporte", "Suporte de teste").ja_estava).toBe(true);
+  });
+
+  it("restaurar só desfaz a classificação que a tela viu (carimbo)", () => {
+    const lead = negocio(91);
+    classificar(lead);
+    const restaurar = (em: string) => sql(`set role service_role;
+      select public.fn_crm_atendimento_restaurar('${GOV_ORG}','${lead}','${GOV_AGENT_A}', ${em});`);
+    expect(() => restaurar("now() - interval '1 day'")).toThrow(/atendimento_stale/);
+    expect(lastLine(sql(`select nao_comercial_em is not null from public.crm_leads where id='${lead}';`))).toBe("t");
+    // A tela guardou o carimbo antigo; outra pessoa restaura e classifica de novo.
+    const velho = lastLine(sql(`select nao_comercial_em::text from public.crm_leads where id='${lead}';`));
+    restaurar(`'${velho}'::timestamptz`);
+    classificar(lead);
+    expect(() => restaurar(`'${velho}'::timestamptz`)).toThrow(/atendimento_stale/);
+    expect(lastLine(sql(`select nao_comercial_em is not null from public.crm_leads where id='${lead}';`))).toBe("t");
+  });
+
   it("categoria inválida e organização incorreta são recusadas sem escrita parcial", () => {
     const lead = negocio(40);
     expect(() => classificar(lead, "indicacao")).toThrow(/atendimento_tipo_invalido/);

@@ -25,10 +25,34 @@ let sessionFilters: Array<[string, unknown]>;
 function admin() {
   return {
     from(table: string) {
+      if (table === "conversations") {
+        // A escolha da conversa conectada lê as conversas do contato (com a sessão embutida).
+        const query = {
+          select: () => query,
+          eq: (column: string, value: unknown) => {
+            sessionFilters.push([column, value]);
+            return query;
+          },
+          then(resolve: (value: unknown) => unknown) {
+            const linhas = [
+              {
+                id: "conv-1",
+                channel_session_id: "session-1",
+                last_inbound_at: null,
+                created_at: null,
+                channel_sessions: { status: sessionStatus },
+              },
+            ];
+            return Promise.resolve({ data: sessionError ? null : linhas, error: sessionError }).then(resolve);
+          },
+        };
+        return query;
+      }
       if (table === "user_organizations" || table === "channel_sessions") {
         const query = {
           select: () => query,
           eq: (column: string, value: unknown) => {
+            // A sessão original é lida antes das conversas: os filtros dela também contam.
             if (table === "channel_sessions") sessionFilters.push([column, value]);
             return query;
           },
@@ -97,6 +121,7 @@ beforeEach(() => {
     organization_id: "org-1",
     organizations: { status: "active" },
     contact_id: "contact-1",
+    conversation_id: "conv-1",
     channel_session_id: "session-1",
     created_by_user_id: "user-1",
     body: "Scheduled text",
@@ -127,6 +152,7 @@ describe("scheduled messages and connection lookup failures", () => {
       expect(updates.some((u) => "status" in u)).toBe(false);
       expect(sendMessageHandler).not.toHaveBeenCalled();
       expect(audit).not.toHaveBeenCalled();
+      // A leitura que falha é a da sessão original, filtrada pela organização.
       expect(sessionFilters).toEqual([
         ["id", "session-1"],
         ["organization_id", "org-1"],
@@ -177,5 +203,62 @@ describe("scheduled messages and connection lookup failures", () => {
     expect((await tick()).status).toBe(403);
     expect(createAdminClient).not.toHaveBeenCalled();
     expect(updates).toEqual([]);
+  });
+});
+
+describe("a mensagem agendada com anexo (#5980)", () => {
+  /** O input que chegou ao handler no último envio. */
+  function entradaDoHandler() {
+    return vi.mocked(sendMessageHandler).mock.calls[0]![2];
+  }
+
+  it("manda o caminho gravado e o tipo que sai do mime, sem segundo caminho de envio", async () => {
+    appointment.media_storage_path = "org-1/conv-1/out-abc.pdf";
+    appointment.media_filename = "orcamento.pdf";
+    appointment.media_mime = "application/pdf";
+    appointment.media_size_bytes = 1200;
+    appointment.body = "Segue o orçamento.";
+
+    expect((await tick()).status).toBe(200);
+
+    expect(entradaDoHandler()).toMatchObject({
+      type: "document",
+      body: "Segue o orçamento.",
+      media_storage_path: "org-1/conv-1/out-abc.pdf",
+      media_filename: "orcamento.pdf",
+      media_mime: "application/pdf",
+      media_size_bytes: 1200,
+    });
+    expect(appointment).toMatchObject({ status: "encaminhada" });
+  });
+
+  it("a imagem sai como imagem, e a legenda vazia NÃO vira corpo vazio", async () => {
+    appointment.media_storage_path = "org-1/conv-1/out-def.png";
+    appointment.media_mime = "image/png";
+    appointment.body = "";
+
+    await tick();
+
+    const entrada = entradaDoHandler();
+    expect(entrada.type).toBe("image");
+    expect(entrada).not.toHaveProperty("body");
+    expect(entrada.media_storage_path).toBe("org-1/conv-1/out-def.png");
+  });
+
+  it("mime fora da allowlist sai como documento em vez de virar texto", async () => {
+    appointment.media_storage_path = "org-1/conv-1/out-ghi.bin";
+    appointment.media_mime = "application/x-inexistente";
+    appointment.body = "";
+
+    await tick();
+
+    expect(entradaDoHandler().type).toBe("document");
+  });
+
+  it("sem anexo continua sendo texto, com o corpo inteiro", async () => {
+    await tick();
+
+    expect(entradaDoHandler()).toMatchObject({ type: "text", body: "Scheduled text" });
+    expect(entradaDoHandler()).not.toHaveProperty("media_storage_path");
   });
 });

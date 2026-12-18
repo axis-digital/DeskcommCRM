@@ -69,6 +69,7 @@ function adminFalso(linhas: Array<Partial<Linha>>): SupabaseClient {
   const messages: Linha[] = linhas.map((m, i) => ({
     id: `pre-${i + 1}`,
     organization_id: "org-1",
+    channel_session_id: "sessao-1",
     conversation_id: "conversa-1",
     contact_id: "contato-1",
     external_id: null,
@@ -133,11 +134,16 @@ function adminFalso(linhas: Array<Partial<Linha>>): SupabaseClient {
               const externo = linha.external_id as string | null;
               const colide =
                 externo !== null &&
-                messages.some((m) => m.organization_id === linha.organization_id && m.external_id === externo);
+                messages.some(
+                  (m) =>
+                    m.organization_id === linha.organization_id &&
+                    m.channel_session_id === linha.channel_session_id &&
+                    m.external_id === externo,
+                );
               if (colide) {
                 return {
                   data: null,
-                  error: { code: "23505", message: 'duplicate key value violates "messages_org_external_id_unique"' },
+                  error: { code: "23505", message: 'duplicate key value violates "messages_org_session_external_id_unique"' },
                 };
               }
               rastros.inserts.push(linha);
@@ -152,14 +158,21 @@ function adminFalso(linhas: Array<Partial<Linha>>): SupabaseClient {
         // empilhados — e é ali que o rastro vai para o teste ler.
         delete: () => {
           const cadeia = cadeiaDeFiltros();
+          const tetos: Array<[string, string]> = [];
           const encadeavel = {
             eq(coluna: string, valor: unknown) {
               cadeia.eq(coluna, valor);
               return encadeavel;
             },
+            lte(coluna: string, teto: string) {
+              tetos.push([coluna, teto]);
+              return encadeavel;
+            },
             then(ok: (v: unknown) => unknown) {
               rastros.deletes.push([...cadeia.filtros]);
-              const alvos = cadeia.casam();
+              const alvos = cadeia
+                .casam()
+                .filter((l) => tetos.every(([c, t]) => !l[c] || String(l[c]) <= t));
               for (const linha of alvos) messages.splice(messages.indexOf(linha), 1);
               return Promise.resolve(ok({ data: alvos.map((l) => ({ id: l.id })), error: null }));
             },
@@ -232,6 +245,29 @@ describe("a reação do canal oficial vira linha ligada ao alvo (#2797)", () => 
     expect(rastros.avisos.length, "o descarte não deixou rastro no log").toBeGreaterThan(0);
   });
 
+  // O banco recusa mensagem cujo canal difere do da conversa
+  // (`trg_canal_ativo_no_vinculo`), e a recusa viraria laço de reentrega.
+  it("alvo de OUTRO canal da mesma organização: descartada, sem gravar", async () => {
+    const admin = adminFalso([{ ...ALVO, channel_session_id: "sessao-2" }]);
+    const outcome = await ingestMetaReaction(admin, EVENTO, { organizationId: "org-1" });
+
+    expect(outcome).toMatchObject({ status: "ignored", reason: "reacao_sem_alvo" });
+    expect(rastros.inserts).toEqual([]);
+  });
+
+  it("com cópia do alvo nos dois canais, liga na cópia do canal que recebeu", async () => {
+    const admin = adminFalso([
+      { ...ALVO, id: "copia-do-outro", channel_session_id: "sessao-2", conversation_id: "conversa-2" },
+      ALVO,
+    ]);
+    await ingestMetaReaction(admin, EVENTO, { organizationId: "org-1" });
+
+    expect(rastros.inserts[0]).toMatchObject({
+      reply_to_message_id: ALVO_ID,
+      conversation_id: "conversa-1",
+    });
+  });
+
   it("emoji vazio (reação removida): apaga a anterior do MESMO autor e não insere", async () => {
     // O banco tem DUAS linhas: o alvo (que dá o ponteiro) e a reação antiga
     // que a remoção vai apagar — só ela tem `type: "reaction"`.
@@ -262,6 +298,28 @@ describe("a reação do canal oficial vira linha ligada ao alvo (#2797)", () => 
         ["metadata->reaction->>author", "5511999999999"],
       ]),
     );
+  });
+
+  // Com reenvio, uma remoção recusada pode chegar horas depois da reação nova.
+  it("remoção atrasada NÃO apaga a reação mais nova do mesmo autor", async () => {
+    const admin = adminFalso([
+      ALVO,
+      {
+        id: "reacao-nova",
+        type: "reaction",
+        external_id: "wamid.REACAO_NOVA",
+        reply_to_message_id: ALVO_ID,
+        sent_at: "2026-10-01T13:00:00.000Z",
+        metadata: { reaction: { emoji: "❤️", author: "5511999999999" } },
+      },
+    ]);
+
+    await ingestMetaReaction(admin, { ...EVENTO, emoji: null, externalId: "wamid.REMOCAO" }, {
+      organizationId: "org-1",
+    });
+
+    const sobrou = await admin.from("messages").select("id").eq("id", "reacao-nova").maybeSingle();
+    expect(sobrou.data).not.toBeNull();
   });
 
   it("reentrega da Meta: a mesma reação não vira duas linhas", async () => {

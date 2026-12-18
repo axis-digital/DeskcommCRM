@@ -52,6 +52,17 @@ import { beforeAll, describe, expect, it } from "vitest";
 
 import { motivoDoErro, sql } from "./psql-transporte";
 
+/**
+ * A migration 9914 proíbe mudar o número de um canal que já tem conversa ou mensagem
+ * (`channel_number_changed`) — é o que impede rebatizar histórico. Este arquivo precisa
+ * trocar o número da sessão-fixture para provar o laço robô-com-robô, o que é preparação
+ * de cenário e não comportamento de produto; por isso a trava é desligada só aqui,
+ * dentro do mesmo script, e religada no fim.
+ */
+const TRAVA_NUMERO = "trg_numero_com_historico_nao_muda";
+const TRAVA_ABRE = `alter table public.channel_sessions disable trigger ${TRAVA_NUMERO};\n`;
+const TRAVA_FECHA = `\nalter table public.channel_sessions enable trigger ${TRAVA_NUMERO};`;
+
 // Namespace próprio (02920000-), como nos invariantes das ondas anteriores.
 const ORG_A = "02920000-0000-4000-8000-000000000001";
 const ORG_B = "02920000-0000-4000-8000-000000000002";
@@ -313,7 +324,7 @@ describe("0292 — fn_definir_aviso_de_caso é a única porta, e ela confere o p
   });
 
   it("número da PRÓPRIA organização é recusado — é o laço robô-com-robô", () => {
-    sql(`update public.channel_sessions set phone_number = '+5531955554444' where id = '${SESSAO_A}';`);
+    sql(`${TRAVA_ABRE}update public.channel_sessions set phone_number = '+5531955554444' where id = '${SESSAO_A}';${TRAVA_FECHA}`);
     let erro = "";
     try {
       sql(
@@ -323,7 +334,7 @@ describe("0292 — fn_definir_aviso_de_caso é a única porta, e ela confere o p
       erro = motivoDoErro(e);
     }
     expect(erro).toMatch(/aviso_de_caso_numero_da_propria_org/i);
-    sql(`update public.channel_sessions set phone_number = null where id = '${SESSAO_A}';`);
+    sql(`${TRAVA_ABRE}update public.channel_sessions set phone_number = null where id = '${SESSAO_A}';${TRAVA_FECHA}`);
   });
 
   it("conexão ARQUIVADA não conta — o número dela volta a ser um destino válido", () => {
@@ -331,7 +342,7 @@ describe("0292 — fn_definir_aviso_de_caso é a única porta, e ela confere o p
     // robô-com-robô que a checagem evita, e é o controle positivo deste caso.
     // Sem ele, "a arquivada passou" também seria satisfeito por uma checagem
     // que tivesse sido simplesmente apagada.
-    sql(`update public.channel_sessions set phone_number = '+5531966665555' where id = '${SESSAO_A}';`);
+    sql(`${TRAVA_ABRE}update public.channel_sessions set phone_number = '+5531966665555' where id = '${SESSAO_A}';${TRAVA_FECHA}`);
     let ativa = "";
     try {
       sql(
@@ -347,7 +358,7 @@ describe("0292 — fn_definir_aviso_de_caso é a única porta, e ela confere o p
     // A MESMA linha, ARQUIVADA. Ela não envia nem recebe, então o laço não
     // acontece por causa dela — e contá-la bloqueava o número PARA SEMPRE,
     // porque a conexão que já teve agente publicado não pode ser apagada.
-    sql(`update public.channel_sessions set archived_at = now() where id = '${SESSAO_A}';`);
+    sql(`${TRAVA_ABRE}update public.channel_sessions set archived_at = now() where id = '${SESSAO_A}';${TRAVA_FECHA}`);
     const arquivada = sql(
       `${comoMembro(ADMIN_A)}\nselect public.fn_definir_aviso_de_caso('${ORG_A}', null, '+5531966665555', null, true, false);`,
     );
@@ -357,7 +368,7 @@ describe("0292 — fn_definir_aviso_de_caso é a única porta, e ela confere o p
     ).toContain("trocou_numero");
 
     sql(
-      `update public.channel_sessions set archived_at = null, phone_number = null where id = '${SESSAO_A}';`,
+      `${TRAVA_ABRE}update public.channel_sessions set archived_at = null, phone_number = null where id = '${SESSAO_A}';${TRAVA_FECHA}`,
     );
   });
 
@@ -406,7 +417,7 @@ describe("0292 — fn_definir_aviso_de_caso é a única porta, e ela confere o p
     // No modo `responsavel` o número da pessoa É o destino do aviso: aceitá-lo
     // reabriria o laço robô-com-robô pela porta nova. As duas grafias do nono
     // dígito contam, e a recusa desfaz a transação inteira.
-    sql(`update public.channel_sessions set phone_number = '+553188887777' where id = '${SESSAO_A}';`);
+    sql(`${TRAVA_ABRE}update public.channel_sessions set phone_number = '+553188887777' where id = '${SESSAO_A}';${TRAVA_FECHA}`);
     const whatsappDoAdmin = () =>
       sql(
         `select coalesce(whatsapp_e164, 'nulo') from public.user_organizations where organization_id = '${ORG_A}' and user_id = '${ADMIN_A}';`,
@@ -435,8 +446,8 @@ describe("0292 — fn_definir_aviso_de_caso é a única porta, e ela confere o p
     expect(whatsappDoAdmin()).toContain("+5531911112222");
 
     sql(
-      `update public.channel_sessions set phone_number = null where id = '${SESSAO_A}';
-       update public.user_organizations set whatsapp_e164 = null where organization_id = '${ORG_A}' and user_id = '${ADMIN_A}';`,
+      `${TRAVA_ABRE}update public.channel_sessions set phone_number = null where id = '${SESSAO_A}';
+       update public.user_organizations set whatsapp_e164 = null where organization_id = '${ORG_A}' and user_id = '${ADMIN_A}';${TRAVA_FECHA}`,
     );
   });
 

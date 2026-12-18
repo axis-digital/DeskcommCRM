@@ -126,6 +126,7 @@ function mensagemWaha(
 ) {
   return {
     event: "message",
+    me: { id: "5531900000103@c.us" },
     session: NOME_SESSAO,
     payload: {
       id: externalId,

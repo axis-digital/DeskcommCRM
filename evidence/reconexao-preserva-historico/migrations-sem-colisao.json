@@ -1,0 +1,433 @@
+{
+  "checked_at": "2026-12-05T03:15:52.381Z",
+  "numbers": [
+    9913,
+    9914,
+    9915
+  ],
+  "upstream": "melgarafael/DeskcommCRM",
+  "main_directory_entries": 827,
+  "local_refs_measured": 248,
+  "open_prs_measured": 78,
+  "unmeasured": [],
+  "collisions": [],
+  "limits": "Fotografia de nomes/timestamps; repetir antes de publicar, pois PRs e main podem mudar.",
+  "pull_requests": [
+    {
+      "number": 5677,
+      "migrations": []
+    },
+    {
+      "number": 5671,
+      "migrations": []
+    },
+    {
+      "number": 5673,
+      "migrations": []
+    },
+    {
+      "number": 5672,
+      "migrations": []
+    },
+    {
+      "number": 5660,
+      "migrations": []
+    },
+    {
+      "number": 5657,
+      "migrations": []
+    },
+    {
+      "number": 5616,
+      "migrations": [
+        "supabase/migrations/20261204150000_9637_avaliacao_de_satisfacao_reservada_ao_servidor.sql",
+        "supabase/migrations/20261204180417_9642_a_nota_do_cliente_alcanca_a_origem.sql"
+      ]
+    },
+    {
+      "number": 5644,
+      "migrations": [
+        "supabase/migrations/20261204130000_9636_modulo_hotelaria.sql"
+      ]
+    },
+    {
+      "number": 5552,
+      "migrations": []
+    },
+    {
+      "number": 5564,
+      "migrations": [
+        "supabase/migrations/20261204173753_9642_modulo_feegow.sql"
+      ]
+    },
+    {
+      "number": 5578,
+      "migrations": [
+        "supabase/migrations/20261204150100_9640_extensoes_permissao_de_turno.sql"
+      ]
+    },
+    {
+      "number": 5546,
+      "migrations": [
+        "supabase/migrations/20261204131949_9638_posse_dos_objetos_de_public_converge.sql"
+      ]
+    },
+    {
+      "number": 5540,
+      "migrations": []
+    },
+    {
+      "number": 5532,
+      "migrations": []
+    },
+    {
+      "number": 5544,
+      "migrations": [
+        "supabase/migrations/20261201120000_9610_uma_reserva_externa_ocupa_uma_vaga.sql"
+      ]
+    },
+    {
+      "number": 5539,
+      "migrations": [
+        "supabase/migrations/20261201124000_9594_avisos_tecnicos_admin.sql",
+        "supabase/migrations/20261203154000_9623_visibilidade_de_casos_tecnicos.sql"
+      ]
+    },
+    {
+      "number": 5530,
+      "migrations": []
+    },
+    {
+      "number": 5514,
+      "migrations": [
+        "supabase/migrations/20261130180000_9600_aviso_de_negocio_parado_nomeia_o_negocio.sql"
+      ]
+    },
+    {
+      "number": 5505,
+      "migrations": []
+    },
+    {
+      "number": 5510,
+      "migrations": []
+    },
+    {
+      "number": 5494,
+      "migrations": []
+    },
+    {
+      "number": 5493,
+      "migrations": []
+    },
+    {
+      "number": 5491,
+      "migrations": [
+        "supabase/migrations/20261130220000_9599_agenda_dos_colegas_por_setor.sql"
+      ]
+    },
+    {
+      "number": 5487,
+      "migrations": [
+        "supabase/migrations/20261130230007_9598_anexo_de_100_mb_nos_buckets.sql"
+      ]
+    },
+    {
+      "number": 5486,
+      "migrations": [
+        "supabase/migrations/20261205023642_9647_material_aceita_video.sql"
+      ]
+    },
+    {
+      "number": 5458,
+      "migrations": [
+        "supabase/migrations/20261130230005_5315_loja_integrada_como_provedor.sql"
+      ]
+    },
+    {
+      "number": 5456,
+      "migrations": []
+    },
+    {
+      "number": 5449,
+      "migrations": [
+        "supabase/migrations/20261130230004_5313_mcp_oauth_escopos_de_escrita.sql"
+      ]
+    },
+    {
+      "number": 5442,
+      "migrations": []
+    },
+    {
+      "number": 5424,
+      "migrations": []
+    },
+    {
+      "number": 5434,
+      "migrations": []
+    },
+    {
+      "number": 5414,
+      "migrations": [
+        "supabase/migrations/20261128171751_9516_teto_de_vagas_por_dia_do_servico.sql"
+      ]
+    },
+    {
+      "number": 5413,
+      "migrations": []
+    },
+    {
+      "number": 5412,
+      "migrations": []
+    },
+    {
+      "number": 5411,
+      "migrations": []
+    },
+    {
+      "number": 5408,
+      "migrations": []
+    },
+    {
+      "number": 5405,
+      "migrations": []
+    },
+    {
+      "number": 5403,
+      "migrations": []
+    },
+    {
+      "number": 5420,
+      "migrations": [
+        "supabase/migrations/20261125170000_9480_studio_modulo_e_historico_dos_assistentes.sql"
+      ]
+    },
+    {
+      "number": 5394,
+      "migrations": []
+    },
+    {
+      "number": 5393,
+      "migrations": []
+    },
+    {
+      "number": 5125,
+      "migrations": []
+    },
+    {
+      "number": 5027,
+      "migrations": []
+    },
+    {
+      "number": 5121,
+      "migrations": []
+    },
+    {
+      "number": 5070,
+      "migrations": []
+    },
+    {
+      "number": 5010,
+      "migrations": []
+    },
+    {
+      "number": 4975,
+      "migrations": []
+    },
+    {
+      "number": 4953,
+      "migrations": []
+    },
+    {
+      "number": 4951,
+      "migrations": []
+    },
+    {
+      "number": 4935,
+      "migrations": []
+    },
+    {
+      "number": 4907,
+      "migrations": []
+    },
+    {
+      "number": 4906,
+      "migrations": []
+    },
+    {
+      "number": 4738,
+      "migrations": []
+    },
+    {
+      "number": 4804,
+      "migrations": []
+    },
+    {
+      "number": 4741,
+      "migrations": [
+        "supabase/migrations/20261116100000_9403_endereco_do_contato_na_busca.sql"
+      ]
+    },
+    {
+      "number": 4727,
+      "migrations": [
+        "supabase/migrations/20261116101500_9402_idioma_da_transcricao_por_organizacao.sql"
+      ]
+    },
+    {
+      "number": 4721,
+      "migrations": []
+    },
+    {
+      "number": 4241,
+      "migrations": [
+        "supabase/migrations/20261111223425_9345_cobranca_avulsa_do_negocio.sql"
+      ]
+    },
+    {
+      "number": 4574,
+      "migrations": [
+        "supabase/migrations/20261204022747_9634_canal_de_sms.sql"
+      ]
+    },
+    {
+      "number": 4234,
+      "migrations": [
+        "supabase/migrations/20261117200200_9420_quarentena_de_entrada.sql"
+      ]
+    },
+    {
+      "number": 5484,
+      "migrations": [
+        "supabase/migrations/20261130152000_9596_identificadores_da_conversao_por_etapa.sql",
+        "supabase/migrations/20261201115217_9602_leitura_da_ia_nao_avalia_a_regra_de_escrita.sql",
+        "supabase/migrations/20261201230001_9611_tag_de_contato_novo_por_organizacao.sql",
+        "supabase/migrations/20261201230002_9612_campanhas_leitura_sem_regra_de_escrita.sql",
+        "supabase/migrations/20261201230003_9613_agenda_leitura_sem_regra_de_escrita.sql",
+        "supabase/migrations/20261202001540_9614_contatos_e_organizacoes_leitura_sem_regra_de_escrita.sql",
+        "supabase/migrations/20261202014018_9615_financeiro_leitura_sem_regra_de_escrita.sql",
+        "supabase/migrations/20261202025506_9617_financeiro_apagar_exige_o_papel_da_escrita.sql",
+        "supabase/migrations/20261202082022_9618_vinculo_da_tarefa_do_fluxo.sql",
+        "supabase/migrations/20261202082849_9619_admin_do_tenant_leitura_sem_regra_de_escrita.sql",
+        "supabase/migrations/20261202091236_9620_crm_leitura_sem_regra_de_escrita.sql",
+        "supabase/migrations/20261202100600_9621_loja_e_incidente_leitura_sem_regra_de_escrita.sql",
+        "supabase/migrations/20261202115525_9622_pedido_lgpd_fusao_e_aquecimento_leitura_sem_regra_de_escrita.sql",
+        "supabase/migrations/20261202144004_9625_cobranca_planos_moeda_kwanza.sql",
+        "supabase/migrations/20261203154043_9627_pagamento_manual_confirmado_pelo_dono.sql",
+        "supabase/migrations/20261203160000_9628_mensagens_do_aparelho_ignoradas.sql",
+        "supabase/migrations/20261203185053_9629_capacidade_do_atendente_sem_limite.sql",
+        "supabase/migrations/20261203194845_9630_midia_da_campanha_por_qr.sql",
+        "supabase/migrations/20261203211128_9631_compromisso_no_outlook.sql",
+        "supabase/migrations/20261204120000_9632_link_do_teams.sql",
+        "supabase/migrations/20261204120001_9633_messages_unique_external_id_por_sessao.sql",
+        "supabase/migrations/20261204140000_9635_importacao_dono_e_atendente.sql",
+        "supabase/migrations/20261204150001_9639_limite_da_rede_na_insercao.sql",
+        "supabase/migrations/20261204173752_9641_atendente_recebe_conversa_a_qualquer_hora.sql",
+        "supabase/migrations/20261204201830_9643_busca_no_texto_das_mensagens.sql",
+        "supabase/migrations/20261204201844_9644_busca_do_inbox_usa_o_indice.sql",
+        "supabase/migrations/20261204224150_9645_agente_da_etapa.sql"
+      ]
+    },
+    {
+      "number": 4093,
+      "migrations": [
+        "supabase/migrations/20261117111840_9409_gateway_de_pagamento_por_organizacao.sql"
+      ]
+    },
+    {
+      "number": 4082,
+      "migrations": [
+        "supabase/migrations/20261106103000_9220_comentario_do_instagram_como_gatilho.sql",
+        "supabase/migrations/20261112000000_9248_comentario_do_instagram_na_anonimizacao.sql"
+      ]
+    },
+    {
+      "number": 4062,
+      "migrations": [
+        "supabase/migrations/20261105195241_9215_conexao_nova_herda_configuracao.sql"
+      ]
+    },
+    {
+      "number": 4027,
+      "migrations": []
+    },
+    {
+      "number": 4016,
+      "migrations": [
+        "supabase/migrations/20261104172748_9113_assistente_interno_optativo.sql"
+      ]
+    },
+    {
+      "number": 4007,
+      "migrations": [
+        "supabase/migrations/20261104165257_9109_contexto_privado_e_escopos_optativos.sql"
+      ]
+    },
+    {
+      "number": 3998,
+      "migrations": [
+        "supabase/migrations/20261104154240_9105_repasse_atribuicao_e_aviso_opcional.sql"
+      ]
+    },
+    {
+      "number": 4009,
+      "migrations": []
+    },
+    {
+      "number": 3993,
+      "migrations": []
+    },
+    {
+      "number": 3863,
+      "migrations": []
+    },
+    {
+      "number": 4010,
+      "migrations": [
+        "supabase/migrations/20261104165257_9109_contexto_privado_e_escopos_optativos.sql",
+        "supabase/migrations/20261104170250_9110_sessao_ativa_e_avisos_recuperaveis.sql"
+      ]
+    },
+    {
+      "number": 3063,
+      "migrations": []
+    },
+    {
+      "number": 3257,
+      "migrations": [
+        "supabase/migrations/20261118191600_9422_canal_olx.sql",
+        "supabase/migrations/20261130230002_9531_canal_olx_no_vocabulario_da_cadeia.sql"
+      ]
+    },
+    {
+      "number": 3477,
+      "migrations": [
+        "supabase/migrations/20261026190100_0798_extensoes_permissao_de_turno.sql",
+        "supabase/migrations/20261026190200_0800_extensoes_contexto_opcional_do_turno.sql"
+      ]
+    },
+    {
+      "number": 1971,
+      "migrations": []
+    },
+    {
+      "number": 2674,
+      "migrations": []
+    },
+    {
+      "number": 3069,
+      "migrations": [
+        "supabase/migrations/20261020231734_0717_comunicacao_e_diagnostico_da_revisao.sql",
+        "supabase/migrations/20261020231735_0718_continuidade_publicacao_google.sql",
+        "supabase/migrations/20261020231736_0719_fronteira_das_mensagens_de_saida.sql",
+        "supabase/migrations/20261020231737_0720_prorrogar_captura_de_contato_teste.sql",
+        "supabase/migrations/20261023171454_0758_resposta_whatsapp_com_evento_verificavel.sql"
+      ]
+    }
+  ],
+  "timestamps": [
+    "20261204160000",
+    "20261204210000",
+    "20261204211000"
+  ],
+  "timestamps_verified": true
+}

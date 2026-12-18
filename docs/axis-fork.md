@@ -4,11 +4,13 @@ Branch de produção: `main` do fork (`origin/main`); não existe branch `axis` 
 devolve vazio) e a `main` **não** espelha o upstream. Todo PR é aberto só no fork (`gh pr create -R axis-digital/DeskcommCRM`,
 ver `CLAUDE.md`). Remotes: `origin` = `axis-digital/DeskcommCRM` (fork), `upstream` = `melgarafael/DeskcommCRM`.
 
-**A ponta da `main` não é o que roda em produção.** O que roda é a imagem `:axis` construída no host, e ela
-carrega o commit em `APP_VERSION`. Antes de qualquer sync ou deploy, meça a distância:
+**A ponta da `main` não é o que roda em produção.** O que roda é um artefato do CI (`app`, `worker` e
+`scheduler` do GHCR), fixado **por digest** em `docker-compose.prod-ci.yml` no host, e ele carrega o commit em
+`APP_VERSION` (imagem `:axis` construída no host é exceção de emergência; o procedimento e o registro das
+promoções estão em [`axis-releases.md`](axis-releases.md)). Antes de qualquer sync ou deploy, meça a distância:
 
 ```bash
-docker exec deskcommcrm-app-1 printenv APP_VERSION                  # 1.x.y-axis-<sha7>: o sha é o que vale, o número pode estar defasado
+docker exec deskcommcrm-app-1 printenv APP_VERSION                  # <sha7> (imagem do CI; as antigas :axis davam 1.x.y-axis-<sha7>): o sha é o que vale
 git rev-list --count <sha7>..origin/main                            # commits que o próximo deploy leva
 git diff --name-only --diff-filter=A <sha7> origin/main -- supabase/migrations | wc -l   # migrations novas
 ```
@@ -28,6 +30,9 @@ git diff --name-only --diff-filter=A <sha7> origin/main -- supabase/migrations |
 | `hostgator-setup-kit/_common.sh`, `install.sh` | `COMPOSE_EXTRA_FILES` (overrides locais acrescentados em todo `docker compose` do kit). |
 | `scripts/axis-sync-upstream.sh` | Sync com o upstream (ver abaixo). |
 | `docs/brand/axis/` | Logo e símbolo oficiais (SVG + PNG prontos para subir em `/admin/marca`). |
+| `scripts/versao-base-da-upstream.sh`, passo "Resolver APP_VERSION" do `publish-image.yml`, segunda busca de tags em `hostgator-setup-kit/_runtime.sh` (`collect_runtime_confirmation`) | Versão base no rodapé (ver seção abaixo). **No merge do upstream:** se ela reescrever o passo "Resolver APP_VERSION" ou a busca de tags do `_runtime.sh`, reaplicar o ramo do fork. |
+| `components/shell/VersionFooter.tsx` (+ caso no `VersionFooter.test.tsx`) | O rodapé mostra só "Versão X.Y.Z", sem "· Personalizada" (decisão do dono, 07/12/2026). A tela de Atualização continua dizendo "Personalizada", e a rota de atualização continua recusando trocar a imagem (409). **No merge do upstream:** se ela mexer no `titulo` do rodapé, manter sem o sufixo. |
+| `components/ai/AgentEditor.tsx` (cabeçalho, 2 linhas de classe) | `flex-wrap` + `min-w-0` para o título e «Descartar»/«Salvar» caberem a 320 px (o spec `guardrails-cabem-na-tela.spec.ts` da upstream v1.133.0 reprova sem isso). **No merge do upstream:** se ela mexer nesse cabeçalho, manter o `flex-wrap`; se ela mesma corrigir, descartar a nossa e remover esta linha. |
 
 ## Receber atualização do upstream
 
@@ -38,7 +43,13 @@ nova no upstream). Procure migrations, variáveis novas e mudanças no WAHA.
 ```bash
 scripts/axis-sync-upstream.sh              # fetch, conta atrás/à frente, cria merge/upstream-AAAA-MM-DD
                                            # a partir de origin/main, mescla upstream/main, roda typecheck + test:unit
+scripts/axis-sync-upstream.sh --ref v1.133.0   # mesmo fluxo, mas traz uma tag (release) em vez da main
 ```
+
+Prefira `--ref <tag>`: a `main` da upstream anda dezenas de commits por dia, e a tag é o ponto que
+a upstream de fato publicou. Para reaproveitar as resoluções do sync anterior, treine o rerere com
+o merge dele antes de rodar o script:
+`bash /usr/share/doc/git/contrib/rerere-train.sh <merge-anterior>^..<merge-anterior>`.
 
 O script exige árvore limpa, nunca faz rebase/reset/force e **não** mescla em `main`, não dá push
 de `main` e não faz deploy (a antiga opção `--push-main` foi removida: ela empurrava o upstream para a
@@ -50,7 +61,7 @@ pnpm test:db                                   # se o upstream trouxe migration 
 git push -u origin merge/upstream-AAAA-MM-DD
 gh pr create -R axis-digital/DeskcommCRM --base main --head merge/upstream-AAAA-MM-DD
 # depois do merge do PR e do "Antes de atualizar a produção" abaixo:
-# rebuild das imagens :axis (app, worker — o scheduler segue a imagem publicada do upstream) e deploy com docker-compose.axis.yml
+# promoção por digest das imagens que o CI publica para a main (app, worker e scheduler): axis-releases.md, "Promover uma release"
 ```
 
 Não há GitHub Action para isso de propósito: o fork herdaria os workflows do upstream.
@@ -100,6 +111,45 @@ Pontos de atenção no merge:
   `app/axis-theme.css` nos DOIS temas.
 - `pnpm typecheck` pode estourar a heap padrão do Node; o script usa
   `NODE_OPTIONS=--max-old-space-size=8192`.
+
+## Versão base no rodapé
+
+O agente da VPS (`hostgator-setup-kit/_runtime.sh`) só confirma a execução quando o
+`APP_VERSION` da imagem é semver **e** a tag `vX.Y.Z` existe **e** é ancestral da revisão da
+imagem. A imagem do fork carregava o SHA curto e o fork não tinha tags, então o rodapé ficava em
+"Versão ainda não confirmada".
+
+Agora, sem passo manual:
+
+1. A cada push na `main`, `scripts/versao-base-da-upstream.sh` acha a última release da upstream
+   contida no commit (grafo de commits em clone `tree:0`, cerca de 4 s).
+2. O `publish-image.yml` grava essa versão no `APP_VERSION` das imagens do fork. Tag build e
+   upstream não mudam. Sem release alcançável, cai no SHA curto com aviso no log.
+3. O `_runtime.sh` do fork busca as tags no `origin` **e** na upstream oficial
+   (`DESKCOMM_UPSTREAM_TAGS_URL`), no mesmo namespace isolado. A conferência de ancestralidade
+   não muda.
+
+**Por que não há tag no fork:** o `GITHUB_TOKEN` não cria referência num commit cujos workflows
+diferem da `main` (403, falta a permissão `workflows`, que esse token nunca recebe), e os
+workflows do fork sempre diferem dos da upstream. Um token pessoal ou de app criaria a tag, mas
+dispararia o build de tag e publicaria a upstream pura como `:X.Y.Z` no GHCR do fork. Medido em
+07/12/2026 (PR #94). **No merge do upstream:** se ela mexer em `collect_runtime_confirmation`,
+manter a segunda busca.
+
+**O cron do agente precisa rodar de um checkout da `main`:** é o `_runtime.sh` desse checkout
+que vale. Num checkout em branch de feature, a segunda busca não existe e o rodapé volta a
+"ainda não confirmada".
+
+Resultado esperado: "Versão 1.133.0 · Personalizada". No próximo sync que trouxer uma release
+nova da upstream, o rodapé avança sozinho no deploy seguinte. Os três serviços (app, worker,
+scheduler) precisam vir do mesmo build: revisão ou versão diferente entre eles vira `divergent`.
+
+Conferir:
+
+```bash
+git ls-remote --tags https://github.com/melgarafael/DeskcommCRM.git 'v1.133.0'   # a tag base existe na upstream
+docker inspect --format '{{range .Config.Env}}{{println .}}{{end}}' <imagem> | grep APP_VERSION
+```
 
 ## Marca em runtime (não é código)
 

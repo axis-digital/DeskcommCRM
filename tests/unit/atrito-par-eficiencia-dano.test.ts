@@ -342,8 +342,25 @@ describe("cálculos derivados", () => {
 });
 
 describe("formatação", () => {
-  it("razão vira percentual", () => {
-    expect(formatarMedida({ chave: "x", rotulo: "x", valor: 0.25, unidade: "razao" })).toBe("25.0%");
+  it("razão vira percentual, com vírgula no padrão pt-BR", () => {
+    expect(formatarMedida({ chave: "x", rotulo: "x", valor: 0.25, unidade: "razao" })).toBe("25,0%");
+  });
+
+  it("razão segue o idioma da interface: pt-BR vírgula, en ponto, es vírgula", () => {
+    const m = { chave: "x", rotulo: "x", valor: 0.213, unidade: "razao" } as const;
+    expect(formatarMedida(m, "pt-BR")).toBe("21,3%");
+    expect(formatarMedida(m, "en")).toBe("21.3%");
+    // es põe espaço (às vezes inseparável) antes do %: o que importa é a vírgula.
+    expect(formatarMedida(m, "es").replace(/\s/g, "")).toBe("21,3%");
+    expect(formatarMedida({ ...m, valor: 0 }, "pt-BR")).toBe("0,0%");
+    expect(formatarMedida({ ...m, valor: 1 }, "pt-BR")).toBe("100,0%");
+  });
+
+  it("média segue o idioma da interface", () => {
+    const m = { chave: "x", rotulo: "x", valor: 2.5, unidade: "media" } as const;
+    expect(formatarMedida(m, "pt-BR")).toBe("2,5");
+    expect(formatarMedida(m, "en")).toBe("2.5");
+    expect(formatarMedida(m, "es")).toBe("2,5");
   });
 
   it("contagem é inteira", () => {
@@ -351,7 +368,7 @@ describe("formatação", () => {
   });
 
   it("média mantém uma casa — 2.5 retornos não é 3", () => {
-    expect(formatarMedida({ chave: "x", rotulo: "x", valor: 2.5, unidade: "media" })).toBe("2.5");
+    expect(formatarMedida({ chave: "x", rotulo: "x", valor: 2.5, unidade: "media" })).toBe("2,5");
   });
 
   it.each([

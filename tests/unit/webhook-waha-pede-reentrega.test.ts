@@ -57,6 +57,7 @@ function consulta(tabela: string, op: Op["op"], valores?: Record<string, unknown
       return { data: null, error: insertAvisoErro };
     if (op === "insert") return { data: { id: `${tabela}-novo` }, error: null };
     if (tabela === "webhook_events_log") return { data: arquivoPendente, error: null };
+    if (tabela === "channel_sessions") return { data: SESSAO, error: null };
     if (tabela === "agent_inbox_items") return { data: avisoAberto ? { id: "aviso-1" } : null, error: null };
     return { data: null, error: null };
   };
@@ -96,6 +97,10 @@ vi.mock("@/lib/channels/archived", () => ({
 }));
 
 vi.mock("@/lib/audit", () => ({ audit: async () => undefined }));
+vi.mock("@/lib/waha/identidade-da-sessao", async (original) => ({
+  ...(await original<Record<string, unknown>>()),
+  prepararSessaoDoEvento: async () => SESSAO,
+}));
 vi.mock("@/lib/auth/cron-auth", () => ({ autorizaCron: () => true }));
 vi.mock("@/lib/waha/webhook-auth", () => ({
   authenticateWahaWebhook: () => ({ ok: true, signatureVerified: true }),

@@ -1,5 +1,12 @@
 # Mapa de Jornadas & Testes E2E — Experiência do usuário em VPS fresca
 
+## Configuração simples do agente
+
+No editor de agentes, o modo simples concentra identidade, instruções, bases de conhecimento e
+encaminhamento para uma pessoa. A preferência entre modos é local ao navegador. Os campos avançados
+continuam no mesmo formulário e no mesmo salvamento. A cobertura unitária do formulário verifica
+que o modo simples é o padrão e que valores avançados são preservados ao salvar.
+
 > Fonte da verdade do QA de produto do DeskcommCRM open-source. Cada caso aqui é
 > exercitado **pelo frontend real** (Playwright), com contas de teste reais e
 > recursos reais (banco fresco do `baseline.sql`, WAHA local, receiver de webhook
@@ -98,6 +105,7 @@ fonte só (`lib/onboarding/passos.ts`) — eram três listas que discordavam. Ga
 | J2.5 | WAHA derrubado (docker stop) | banner claro, botões desabilitados, 503 amigável |
 | J2.6 | Atendente (role agent) não vê botão de conectar | gate admin respeitado na UI |
 | J2.7 | AntiBanSheet: editar ritmo/janela/teto | salva, persiste em `channel_knobs`, validação de janela |
+| J2.8 | Excluir e criar uma conexão com o mesmo número `[P0]` | recupera os mesmos IDs de conversa/mensagem, agente, roteador, ritmo e grupos antes da primeira mensagem; opção de histórico anterior ao QR e restauração explícita pela tela. **PASS em bancada local em 05/12/2026** — `tests/e2e/reconexao-preserva-historico.spec.ts`, evidências em `evidence/reconexao-preserva-historico/`. App, navegador e banco reais; identidade do aparelho simulada por receptor HTTP, sem pareamento físico. Detalhes em [reconexao-whatsapp.tdd.md](reconexao-whatsapp.tdd.md) |
 
 ## J3 — Agentes de IA `[P0]` (criação) / `[P1]` (rotina)
 
@@ -267,7 +275,32 @@ consertos estão em commits próprios desta branch — procure pelas palavras ab
 | J4.42 | **O funil arquivado tem porta de volta** (#979) | a gaveta "Funis arquivados (N)" nasce FECHADA na tela de Funis, abre com um clique, e de lá o funil volta para a lista viva (sobrevivendo ao reload) ou é excluído de vez com painel de confirmação. As duas asserções que impedem a regressão: o arquivado **não** aparece na lista de trabalho **nem no seletor de destino da importação** (o vazamento que os PRs #941/#944 tiraram de outras telas), e quem é `agent` não vê a gaveta nem o nome do funil arquivado. `tests/e2e/funil-arquivado-volta-pela-tela.spec.ts` (SPECS_PARTE_4) + `tests/unit/funil-arquivado-caminho-de-volta.test.ts` (4 casos, a regra da rota). A spec grava medidas (`getBoundingClientRect`) e capturas em `.superpowers/evidence/funil-arquivado-volta/`. ⚠️ **ESCRITA NESTA ENTREGA E AINDA NÃO EXECUTADA** — nenhum job a invocou até aqui, e verde local também não existe; quem decide é a primeira rodada do `e2e`. Se reprovar por ambiente, o lugar dela é o `FORA_DO_CI` COM o motivo medido, nunca uma exclusão preventiva |
 | J4.41 | **Arrastar o mesmo card duas vezes seguidas** (#916, PR #919) | o segundo arrasto, feito logo depois do primeiro e com o refetch do quadro segurado (a rede lenta de uma VPS distante), responde `200` e o card chega à terceira etapa, sem o aviso "modificado por outro usuário" e sem recarregar a página; o banco guarda a etapa final. `tests/e2e/kanban-owner-filter.spec.ts`, funil próprio, arrasto pelo teclado do `@hello-pangea/dnd` (executado 2026-09-16, ambiente fresco do `baseline.sql`). Evidência: `evidence/arrastar-duas-vezes/01-depois-do-primeiro.png` (o card na segunda etapa, depois do primeiro arrasto) e `evidence/arrastar-duas-vezes/02-depois-do-segundo.png` (na terceira, depois do segundo) |
 | J4.43 | **Mover de etapa pelo menu do card, no celular** ("Mover para…") | a spec cobra, a 390px: o botão "⋯" acerta a 21px do centro (44px de área, por `elementFromPoint`), cada etapa do menu tem ≥44px, o card entra no FIM da etapa inteira e a etapa de perda abre a janela do motivo antes de qualquer `POST /move`; arrastar para a perda também abre a janela, e o negócio reaberto não reaproveita o motivo da perda anterior. Spec: `tests/e2e/qa-l12-funil.spec.ts` (bloco do toque e #935 caminho 2), unit `tests/unit/mover-etapa-pelo-menu.test.tsx` |
-| J4.44 | **Responder pelo dossiê e voltar ao funil ativo** `[P1]` (2026-10-19) | "Funis" na sidebar abre o quadro do funil PADRÃO (não a lista), a sidebar marca Funis também no quadro, e "Todos os funis" leva à lista de gestão. Com até 4 funis a troca é por pílulas-link; acima, por lista. Clicar no card abre o dossiê com a conversa ao lado (duas colunas a 1280px, com a conversa na primeira coluna e o negócio na segunda; alternância Conversa \| Negócio a 390px, abrindo na conversa); responder grava a mensagem de verdade; o 1º Esc só tira o foco do campo, o 2º fecha; fechar mantém o mesmo funil e tira `?lead=` da URL. `tests/e2e/funil-conversa-no-dossie.spec.ts` (SPECS_PARTE_6, 4 casos, **executado 2026-10-19** em ambiente fresco do `baseline.sql`, Supabase local pg15, `next build` + `next start`, sem WAHA nem Redis de verdade). Medidas por ferramenta: dossiê 1152 px a 1280×768 e composer dentro da janela; a 390×844 o corpo e o dossiê não rolam na horizontal. Evidência: `evidence/funil-conversa-no-dossie/01-respondido-no-dossie.png` (conversa ao lado, resposta enviada pelo dossiê; a bolha mostra "Falhou" porque o ambiente fresco não tem WAHA), `evidence/funil-conversa-no-dossie/02-de-volta-ao-funil.png` (dossiê fechado, mesmo funil) e `evidence/funil-conversa-no-dossie/03-celular-aba-conversa.png` (390×844, aba Conversa) e `evidence/funil-conversa-no-dossie/04-celular-aba-negocio.png` (390×844, aba Negócio). **Responsável, contato e respiro (2026-10-19):** no dossiê o círculo pontilhado "Sem responsável" (e o disco de quem já tem dono) abre a lista de pessoas e a escolha grava `owner_user_id` pelo mesmo caminho do lote (só gerente+; para agente o selo é só leitura); "Editar contato" abre nome e e-mail, manda só o que mudou e recusa e-mail inválido e e-mail cadastrado apagado (a rota não limpa); as seções têm 20 px de respiro vertical (eram 12, medido por `getComputedStyle`). Evidência: `evidence/funil-conversa-no-dossie/05-dossie-com-respiro.png`, `evidence/funil-conversa-no-dossie/06-lista-de-responsaveis.png`, `evidence/funil-conversa-no-dossie/07-edicao-do-contato-com-erro.png` e `evidence/funil-conversa-no-dossie/08-contato-editado.png` |
+| J4.44 | **Marcar consulta numa sala livre (tela e agente)** | a tela mostra o select Lugar quando o horário tem `free_spaces`, reserva com `space_id`, e o detalhe exibe "Lugar: <nome>"; o agente escolhe a primeira sala livre via `primeiroLugarLivre` e não grava quando todas estão ocupadas (`space_capacity_reached`). O lembrete cita `{{lugar}}`. Status: a provar no PR (par: tela + ferramenta direta). |
+| J4.45 | **Responder pelo dossiê e voltar ao funil ativo** `[P1]` (2026-10-19) | "Funis" na sidebar abre o quadro do funil PADRÃO (não a lista), a sidebar marca Funis também no quadro, e "Todos os funis" leva à lista de gestão. Com até 4 funis a troca é por pílulas-link; acima, por lista. Clicar no card abre o dossiê com a conversa ao lado (duas colunas a 1280px, com a conversa na primeira coluna e o negócio na segunda; alternância Conversa \| Negócio a 390px, abrindo na conversa); responder grava a mensagem de verdade; o 1º Esc só tira o foco do campo, o 2º fecha; fechar mantém o mesmo funil e tira `?lead=` da URL. `tests/e2e/funil-conversa-no-dossie.spec.ts` (SPECS_PARTE_6, 4 casos, **executado 2026-10-19** em ambiente fresco do `baseline.sql`, Supabase local pg15, `next build` + `next start`, sem WAHA nem Redis de verdade). Medidas por ferramenta: dossiê 1152 px a 1280×768 e composer dentro da janela; a 390×844 o corpo e o dossiê não rolam na horizontal. Evidência: `evidence/funil-conversa-no-dossie/01-respondido-no-dossie.png` (conversa ao lado, resposta enviada pelo dossiê; a bolha mostra "Falhou" porque o ambiente fresco não tem WAHA), `evidence/funil-conversa-no-dossie/02-de-volta-ao-funil.png` (dossiê fechado, mesmo funil) e `evidence/funil-conversa-no-dossie/03-celular-aba-conversa.png` (390×844, aba Conversa) e `evidence/funil-conversa-no-dossie/04-celular-aba-negocio.png` (390×844, aba Negócio). **Responsável, contato e respiro (2026-10-19):** no dossiê o círculo pontilhado "Sem responsável" (e o disco de quem já tem dono) abre a lista de pessoas e a escolha grava `owner_user_id` pelo mesmo caminho do lote (só gerente+; para agente o selo é só leitura); "Editar contato" abre nome e e-mail, manda só o que mudou e recusa e-mail inválido e e-mail cadastrado apagado (a rota não limpa); as seções têm 20 px de respiro vertical (eram 12, medido por `getComputedStyle`). Evidência: `evidence/funil-conversa-no-dossie/05-dossie-com-respiro.png`, `evidence/funil-conversa-no-dossie/06-lista-de-responsaveis.png`, `evidence/funil-conversa-no-dossie/07-edicao-do-contato-com-erro.png` e `evidence/funil-conversa-no-dossie/08-contato-editado.png` |
+
+## J74 — Chat no site: o visitante conversa pela página `[P1]`
+
+Contexto do código: Spec 36, F2-A; módulo `canal_webchat` desligado de fábrica; prova exige um
+administrador que ligue o módulo e crie a conexão em Conexões. Roteiro detalhado:
+`docs/testing/chat-no-site.md` (roteiro de prova pela tela, ainda sem spec automatizada e sem execução; a prova fica para o PR ao mantenedor).
+
+A spec está **escrita e NÃO executada ainda**: o e2e só roda em PR para a main; a prova
+pela tela fica para o CI do PR ao mantenedor.
+
+| # | Caso | Expectativa |
+|---|------|-------------|
+| J74.1 | Módulo desligado | Sem aba "Chat no site" em Conexões; `/chat/<chave>` e `/api/v1/webchat/*` respondem 404; nenhuma organização que não ligue o módulo vê diferença |
+| J74.2 | Dono liga o módulo; admin da empresa cria a conexão | A aba aparece em Conexões; cadastrar o domínio de um servidor de teste gera a chave `wck_...` e o código para colar |
+| J74.3 | Visitante abre a janela | Colar o script numa página local exibe a bolha; abrir carrega `/chat/<chave>` com o CSP `frame-ancestors` da lista de domínios |
+| J74.4 | Conversar como visitante | Aceitar o aviso de LGPD (controlador + link de política), preencher coleta se obrigatória, enviar mensagem; a conversa aparece no Inbox com o selo "Chat no site" |
+| J74.5 | Responder pela Inbox | A resposta do atendente chega à janela do visitante pelo stream de eventos (`text/event-stream`) |
+| J74.6 | Site fora da lista | O iframe não carrega (`frame-ancestors` não inclui a origem); prova pela ausência do conteúdo da janela |
+| J74.7 | Girar a chave | Páginas com o código antigo recebem "chat indisponível" ao abrir conversa nova; quem já está conversando segue até a sessão expirar |
+| J74.8 | Pausar o chat | PATCH `config.pausado: true` pela rota de administração; as três rotas públicas (`/sessao`, `/mensagens`, `/eventos`) dão o mesmo 404; a janela mostra "chat indisponível" |
+| J74.9 | Retomar o chat | PATCH `config.pausado: false` volta a funcionar: sessão, mensagens e eventos respondem normalmente |
+| J74.10 | Visitante anônimo atinge o teto de respostas da IA | O visitante manda mensagens até o teto configurado na aba (padrão 20); passado o teto, a IA para de responder, o visitante recebe uma frase pedindo telefone ou e-mail, e a conversa fica na Inbox para a equipe com aviso na Central; quem deixa e-mail sai do teto — escrito e NÃO executado ainda: o e2e só roda em PR para a main; a prova pela tela fica para o CI do PR ao mantenedor. |
+| J74.11 | Horário do atendimento e conexão sem agente | Fora do horário do agente da conexão, a conversa mostra o aviso do agente ou o texto padrão com a hora da volta. Sem agente publicado, depois da primeira mensagem aceita aparece "Recebemos sua mensagem. Nossa equipe responde por aqui." O chat segue funcionando nos dois casos. Roteiro: `docs/testing/chat-no-site.md`, caso C9 |
+| J74.12 | Origem da página | Visitante chega por uma página com `utm_source=instagram` e `utm_campaign=natal` e manda a primeira mensagem: a ficha do contato mostra essa origem. Uma segunda mensagem, de outra página, não troca a origem. Roteiro: `docs/testing/chat-no-site.md`, caso C10 |
 
 ## J5 — Time: convites e atuação de atendentes `[P0]` (convite) / `[P1]` (rotina)
 
@@ -3786,6 +3819,10 @@ sim. Consertado pela ordem: publicar primeiro, decidir a porta depois.
 
 - [P1] `tests/e2e/conversoes-reprocessamento.spec.ts`: organização SEM conexão direta com a Meta. Com a chave "Enviar vendas pelo canal da conversa" desligada, a seção "O que cada etapa do funil informa à Meta" não aparece; ligada, aparece com as etapas do funil para editar. Evidência: `evidence/regras-meta-pelo-canal/01-regras-visiveis-sem-conexao-direta.png`. Não prova o envio ao provedor (coberto por `tests/unit/conversao-pelo-canal.test.ts`).
 
+### Evento da etapa para quem veio pela página (11/12/2026, #5190)
+
+- [P1] `tests/e2e/conversoes-reprocessamento.spec.ts`: organização SEM conexão direta com a Meta e com a chave "Enviar vendas pelo canal da conversa" ligada. Na etapa ligada, a escolha "Para quem veio pela página do anúncio" nasce em "O mesmo evento", sem aviso. Com "Lead", a tela avisa no ato o que isso custa (o evento acontece menos vezes e mais longe do clique, e vale a origem do primeiro contato do cliente com o anúncio) e que esse evento não sai pelo canal da conversa. "Salvar regras" grava `meta_event_da_pagina` e o evento principal da etapa não vira `Lead`; recarregar traz a mesma escolha e os mesmos avisos; voltar a "O mesmo evento" tira os avisos e grava o campo vazio. Evidência: `evidence/5190-lead-pela-pagina/01-lead-escolhido-com-os-avisos.png` (Lead escolhido, antes de salvar), `evidence/5190-lead-pela-pagina/02-lead-persistido-apos-recarregar.png` (depois de salvar e recarregar; o cartão é o mesmo, e os dois arquivos são iguais byte a byte) e `evidence/5190-lead-pela-pagina/03-de-volta-ao-mesmo-evento.png` (de volta a "O mesmo evento"). Não prova o envio à Meta nem a tela com a conexão direta ligada (a escolha do evento pela origem e a trava do envio estão em `tests/unit/conversoes-meta-por-etapa.test.ts`; o botão de nova tentativa do Histórico, em `tests/unit/conversoes-historico-reprocessa-etapa-da-meta.test.tsx`).
+
 ### Conversões Google: captura e qualificação
 
 - [P1] `tests/e2e/conversoes-reprocessamento.spec.ts`: salvar captura Google pela tela, recarregar configuração, abrir endereço com wbraid e verificar a referência criada. Destino WhatsApp interceptado; não envia mensagem nem comprova atribuição externa.
@@ -3983,7 +4020,7 @@ Spec: `tests/e2e/mapas-em-provedores.spec.ts`.
 | [P1] | Quem só lê vê a lista e não edita | mesmo spec, passo 6 |
 | [P2] | Fonte que sumiu do banco, catálogo fora do ar | só teste de componente (`PainelDeFontes.test.tsx` 6 e 9) |
 
-## J74 — Ligar o GA4 e ver o ganho chegar na sessão do site `[P1]` (2026-10-06)
+## J76 — Ligar o GA4 e ver o ganho chegar na sessão do site `[P1]` (2026-10-06)
 
 Contexto: as vendas e as etapas configuradas do funil saem para a propriedade GA4
 da organização pelo Measurement Protocol, só para o contato que veio do site com
@@ -3996,12 +4033,12 @@ Spec: `tests/e2e/conversoes-ga4.spec.ts` (receptor HTTP real no lugar do Google,
 
 | # | Caso | Expectativa | Resultado |
 |---|------|-------------|-----------|
-| J74.1 | Dono cola Measurement ID e API secret, liga e salva | «Conexão com o GA4 salva.» | **PASS pela tela** (2026-10-06, bancada fresca: Supabase local pg15 + `baseline.sql` + `bootstrap-owner.ts`, build de produção, receptor HTTP real) — Evidência: `evidence/conversoes-ga4/01-conexao-salva.png` |
-| J74.2 | «Testar conexão» | o receptor recebe `/debug/mp/collect?measurement_id=…`; a tela diz «O GA4 aceitou o evento de teste.» | **PASS pela tela** (2026-10-06, bancada fresca: Supabase local pg15 + `baseline.sql` + `bootstrap-owner.ts`, build de produção, receptor HTTP real) |
-| J74.3 | Script do site com o GA4 ligado | o snippet leva `data-ga4="G-…"` | **PASS pela tela** (2026-10-06, bancada fresca: Supabase local pg15 + `baseline.sql` + `bootstrap-owner.ts`, build de produção, receptor HTTP real) |
-| J74.4 | Visitante com cookie `_ga` clica no WhatsApp do site | o clique leva `ga_client_id`/`ga_session_id`; a primeira mensagem pelo webhook do WAHA casa o ref e o contato ganha a identidade GA4 | **PASS pela tela** (2026-10-06, bancada fresca: Supabase local pg15 + `baseline.sql` + `bootstrap-owner.ts`, build de produção, receptor HTTP real). **Achado ao executar:** a rota `/api/v1/anuncios/google/[org]` gravava só cinco UTMs em `query_raw` e descartava a identidade GA4 — o ref casava e o contato ficava sem ela. Consertado em `fc0f497a9`, com caso em `tests/unit/google-captura-identificadores.test.ts` |
-| J74.5 | Negócio marcado como ganho no kanban, dreno rodado | o receptor recebe `/mp/collect` com o `client_id` do cookie, a sessão, valor e moeda; o Histórico mostra «Venda (GA4)» como «Entregue» | **PASS pela tela** (2026-10-06, bancada fresca: Supabase local pg15 + `baseline.sql` + `bootstrap-owner.ts`, build de produção, receptor HTTP real) — Evidência: `evidence/conversoes-ga4/02-historico.png` |
-| J74.6 | Venda de contato sem anúncio nem site, opt-in desligado / ligado | desligado: nada sai nem é gravado; ligado: uma linha por plataforma ligada (`SemOrigem:<plataforma>:Purchase`), Meta com `ph`, Google com `hashedEmail`/`hashedPhoneNumber`; a venda já enviada sem origem não sai de novo quando a atribuição aparece depois | **PASS (unit)** — `tests/unit/conversoes-sem-origem.test.ts`, `tests/unit/conversoes-sem-origem-no-handler.test.ts` (com sabotagem medida da guarda de recontagem), `tests/unit/google-ads-sem-origem.test.ts`. O interruptor (nasce desligado, sobrevive ao recarregar, é auditado): **PASS pela tela** (2026-10-06, bancada fresca: Supabase local pg15 + `baseline.sql` + `bootstrap-owner.ts`, build de produção, receptor HTTP real) — Evidência: `evidence/conversoes-ga4/03-venda-sem-origem-ligada.png`. O envio sem origem até um receptor real: sem prova pela tela |
+| J76.1 | Dono cola Measurement ID e API secret, liga e salva | «Conexão com o GA4 salva.» | **PASS pela tela** (2026-10-06, bancada fresca: Supabase local pg15 + `baseline.sql` + `bootstrap-owner.ts`, build de produção, receptor HTTP real) — Evidência: `evidence/conversoes-ga4/01-conexao-salva.png` |
+| J76.2 | «Testar conexão» | o receptor recebe `/debug/mp/collect?measurement_id=…`; a tela diz «O GA4 aceitou o evento de teste.» | **PASS pela tela** (2026-10-06, bancada fresca: Supabase local pg15 + `baseline.sql` + `bootstrap-owner.ts`, build de produção, receptor HTTP real) |
+| J76.3 | Script do site com o GA4 ligado | o snippet leva `data-ga4="G-…"` | **PASS pela tela** (2026-10-06, bancada fresca: Supabase local pg15 + `baseline.sql` + `bootstrap-owner.ts`, build de produção, receptor HTTP real) |
+| J76.4 | Visitante com cookie `_ga` clica no WhatsApp do site | o clique leva `ga_client_id`/`ga_session_id`; a primeira mensagem pelo webhook do WAHA casa o ref e o contato ganha a identidade GA4 | **PASS pela tela** (2026-10-06, bancada fresca: Supabase local pg15 + `baseline.sql` + `bootstrap-owner.ts`, build de produção, receptor HTTP real). **Achado ao executar:** a rota `/api/v1/anuncios/google/[org]` gravava só cinco UTMs em `query_raw` e descartava a identidade GA4 — o ref casava e o contato ficava sem ela. Consertado em `fc0f497a9`, com caso em `tests/unit/google-captura-identificadores.test.ts` |
+| J76.5 | Negócio marcado como ganho no kanban, dreno rodado | o receptor recebe `/mp/collect` com o `client_id` do cookie, a sessão, valor e moeda; o Histórico mostra «Venda (GA4)» como «Entregue» | **PASS pela tela** (2026-10-06, bancada fresca: Supabase local pg15 + `baseline.sql` + `bootstrap-owner.ts`, build de produção, receptor HTTP real) — Evidência: `evidence/conversoes-ga4/02-historico.png` |
+| J76.6 | Venda de contato sem anúncio nem site, opt-in desligado / ligado | desligado: nada sai nem é gravado; ligado: uma linha por plataforma ligada (`SemOrigem:<plataforma>:Purchase`), Meta com `ph`, Google com `hashedEmail`/`hashedPhoneNumber`; a venda já enviada sem origem não sai de novo quando a atribuição aparece depois | **PASS (unit)** — `tests/unit/conversoes-sem-origem.test.ts`, `tests/unit/conversoes-sem-origem-no-handler.test.ts` (com sabotagem medida da guarda de recontagem), `tests/unit/google-ads-sem-origem.test.ts`. O interruptor (nasce desligado, sobrevive ao recarregar, é auditado): **PASS pela tela** (2026-10-06, bancada fresca: Supabase local pg15 + `baseline.sql` + `bootstrap-owner.ts`, build de produção, receptor HTTP real) — Evidência: `evidence/conversoes-ga4/03-venda-sem-origem-ligada.png`. O envio sem origem até um receptor real: sem prova pela tela |
 
 ### J74 no staging, com a propriedade GA4 real (2026-10-06/07)
 
@@ -4011,12 +4048,12 @@ GA4 de verdade o que a J74 provou com receptor local.
 
 | # | Caso | Resultado |
 |---|------|-----------|
-| J74.S1 | Conexão salva e «Testar conexão» aceita pelo GA4 real | **PASS pela tela** — `evidence/conversoes-ga4-staging/01-conexao-ga4-salva.png`, `evidence/conversoes-ga4-staging/02-testar-conexao.png` |
-| J74.S2 | Regra `begin_checkout` na etapa e snippet com `data-ga4` | **PASS pela tela** — `evidence/conversoes-ga4-staging/03-regra-etapa.png`, `evidence/conversoes-ga4-staging/04-captura-e-snippet.png` |
-| J74.S3 | Canal de teste e visitante com `_ga` num site de teste | **PASS pela tela** — `evidence/conversoes-ga4-staging/05-novo-whatsapp.png`, `evidence/conversoes-ga4-staging/06-site-de-teste.png` |
-| J74.S4 | Mover para «Aguardando pagamento» e depois para «Pago» | `begin_checkout` e a venda saem e aparecem no Realtime do GA4 · **PASS pela tela** — `evidence/conversoes-ga4-staging/07-movido-aguardando-pagamento.png`, `evidence/conversoes-ga4-staging/08-movido-pago-ganho.png` |
-| J74.S5 | Histórico antes e depois do reenvio de linha entregue | linha «Entregue» não oferece reenvio · **PASS pela tela** — `evidence/conversoes-ga4-staging/09-historico-antes-reenvio.png`, `evidence/conversoes-ga4-staging/10-historico-depois-reenvio.png` |
-| J74.S6 | Envio GA4 com falha → «Verificar ou tentar novamente» | toast «Reprocessamento agendado», linha vira «Entregue», a venda do Google não sai de carona · **PASS pela tela** — `evidence/conversoes-ga4-staging/11-falha-antes-do-reenvio.png`, `evidence/conversoes-ga4-staging/12-reenvio-agendado.png` |
+| J76.S1 | Conexão salva e «Testar conexão» aceita pelo GA4 real | **PASS pela tela** — `evidence/conversoes-ga4-staging/01-conexao-ga4-salva.png`, `evidence/conversoes-ga4-staging/02-testar-conexao.png` |
+| J76.S2 | Regra `begin_checkout` na etapa e snippet com `data-ga4` | **PASS pela tela** — `evidence/conversoes-ga4-staging/03-regra-etapa.png`, `evidence/conversoes-ga4-staging/04-captura-e-snippet.png` |
+| J76.S3 | Canal de teste e visitante com `_ga` num site de teste | **PASS pela tela** — `evidence/conversoes-ga4-staging/05-novo-whatsapp.png`, `evidence/conversoes-ga4-staging/06-site-de-teste.png` |
+| J76.S4 | Mover para «Aguardando pagamento» e depois para «Pago» | `begin_checkout` e a venda saem e aparecem no Realtime do GA4 · **PASS pela tela** — `evidence/conversoes-ga4-staging/07-movido-aguardando-pagamento.png`, `evidence/conversoes-ga4-staging/08-movido-pago-ganho.png` |
+| J76.S5 | Histórico antes e depois do reenvio de linha entregue | linha «Entregue» não oferece reenvio · **PASS pela tela** — `evidence/conversoes-ga4-staging/09-historico-antes-reenvio.png`, `evidence/conversoes-ga4-staging/10-historico-depois-reenvio.png` |
+| J76.S6 | Envio GA4 com falha → «Verificar ou tentar novamente» | toast «Reprocessamento agendado», linha vira «Entregue», a venda do Google não sai de carona · **PASS pela tela** — `evidence/conversoes-ga4-staging/11-falha-antes-do-reenvio.png`, `evidence/conversoes-ga4-staging/12-reenvio-agendado.png` |
 
 ### Perfil do negócio e eventos do GA4 por funil, no staging (2026-10-08)
 
@@ -4077,7 +4114,7 @@ partir da lápide, com o 500 que não diz "nada foi apagado": medida por unidade
 `lib/tenants/exclusao.test.ts` e `…/delete/route.test.ts`, e o inventário da lápide em
 `tests/invariants/gestao-de-tenants.test.ts`.
 
-## J75 — Conectar a Nuvemshop e ver os pedidos na integração e no contato `[P1]` (2026-10-08)
+## J9901 — Conectar a Nuvemshop e ver os pedidos na integração e no contato `[P1]` (2026-10-08)
 
 **Origem:** sincronização de pedidos da Nuvemshop (E1). A prova é pela tela, com um receptor HTTP
 que imita a API da Nuvemshop (`NUVEMSHOP_API_BASE_URL`, porta 3994); as credenciais do ambiente
@@ -4875,3 +4912,127 @@ Spec: `tests/e2e/sidebar-scroll-lock.spec.ts`, incluída na parte 8 do CI.
 ## Transcrição por clique no atendimento humano
 
 Áudio recebido em conversa humana: persistir sem derivação automática, clicar em Transcrever, acompanhar a fila, ler o texto e repetir sem outro gasto. Conversa automática mantém a transcrição necessária ao agente. Diagnóstico e aceite: [transcricao-sob-demanda.md](transcricao-sob-demanda.md). Prova de concorrência e isolamento: `tests/invariants/transcricao-sob-demanda.test.ts`. Evidência de tela: `evidence/transcricao-sob-demanda/`.
+
+
+### [P1] Número sem WhatsApp ao iniciar conversa
+
+`tests/e2e/numero-sem-whatsapp.spec.ts`: Inbox → Iniciar conversa → telefone sintético → recusa legível antes de criar conversa. Em conversa legada, envio fica failed com motivo visível e natureza permanente; consulta inconclusiva continua permitindo envio. Supabase real do baseline e servidor HTTP simulado local, sem consulta de números nem envio no WhatsApp real. Evidências em evidence/numero-sem-whatsapp/.
+
+## J75 — Atalhos externos no menu `[P1]`
+
+O dono da instalação cadastra em `/admin/marca` até 3 links que aparecem no fim do menu lateral de
+todas as organizações (o revendedor que vende o CRM junto com outro sistema, uma central de ajuda,
+um portal de faturas). Spec: `tests/e2e/atalhos-externos-no-menu.spec.ts`; evidência em
+`evidence/atalhos-externos/`.
+
+| # | Jornada | Status |
+|---|---|---|
+| J75.1 | O dono cadastra "Central de ajuda" → `https://ajuda.exemplo.test` e um `viewer` de OUTRA organização vê o item no computador e no celular, aberto (nome) e recolhido (inicial num círculo) | **PASS** — mesma spec. Evidência: `evidence/atalhos-externos/1-admin-marca-atalho-cadastrado.png`, `evidence/atalhos-externos/2-menu-aberto-computador.png`, `evidence/atalhos-externos/3-menu-recolhido-inicial.png`, `evidence/atalhos-externos/4-gaveta-celular.png` |
+| J75.2 | O clique abre um popup no endereço exato, com `target="_blank"`, `rel="noopener noreferrer"` e o host no `title`; a aba do CRM continua | **PASS** — destino interceptado com `context.route`, conferido por `popup.url()` |
+| J75.3 | Sem atalho, nenhum `[data-atalho-externo]` no DOM; com 3 a 1280×900, o rodapé fixo (Configurações, Ajuda) segue inteiro e os atalhos se alcançam rolando a `<nav>` | **PASS** — mesma spec. Evidência: `evidence/atalhos-externos/5-tres-atalhos-rodape-inteiro.png` |
+
+## Quadro de um funil grande: a etapa aberta desenha por partes `[P1]` (#4321)
+
+Funil com milhares de negócios, mil deles numa etapa aberta: o quadro desenha 100 por etapa aberta e
+oferece "Mostrar mais". Evidência e medição em `evidence/4321-quadro-funil-grande/` (prova dirigida
+por Playwright em banco fresco do `baseline.sql`, dados falsos).
+
+| # | Jornada | Status |
+|---|---|---|
+| 1 | Abrir o funil: etapa com 1.000 negócios mostra 100 cards, o contador diz 1000; etapa com 50 aparece inteira, sem botão | **PASS** (`evidence/4321-quadro-funil-grande/prova-1-mostrar-mais.png`) |
+| 2 | "Mostrar mais 100" leva a 200 cards; a busca alcança um negócio ainda não desenhado | **PASS** (`evidence/4321-quadro-funil-grande/prova-2-busca.png`) |
+| 3 | Reordenar e mover um card de etapa continua gravando depois de recarregar | **PASS** pelo teclado (`evidence/4321-quadro-funil-grande/prova-3-depois-do-arraste.png`); mouse não medido |
+
+### Fila de follow-ups: paginação e ordenação
+
+Na prova registrada em 8 de dezembro de 2026, a fila foi aberta com enrollments e promessas em um ambiente local com baseline. As capturas mostram a primeira página em andamento (`evidence/2026-12-08-fila-followups-paginada/01-fila-em-andamento-pagina-1.png`), a segunda página (`evidence/2026-12-08-fila-followups-paginada/02-fila-pagina-2.png`), a ordenação por status (`evidence/2026-12-08-fila-followups-paginada/03-ordenado-por-status.png`), todos os status ordenados por fluxo (`evidence/2026-12-08-fila-followups-paginada/04-todos-os-status-por-fluxo.png`) e a apresentação no celular (`evidence/2026-12-08-fila-followups-paginada/05-celular.png`). A prova usou 48 registros e não mede desempenho de filas grandes.
+
+## Painéis de origem e vendas `[P1]`
+
+Em Análise, a gestão lê o funil por período e investiga a atribuição registrada de cada
+contato, inclusive os que chegaram sem rastreio. A jornada automatizada
+(`tests/e2e/paineis-de-origem-e-vendas.spec.ts`) confere o valor de um ganho, a conversão,
+o filtro de origem e a continuidade até a ficha do contato.
+
+## Conexões: o cartão do número por QR para quem usa o CRM `[P1]`
+
+Quem usa o CRM conecta o número e o opera pelo cartão: Renomear, Reconectar, Pausar e
+Excluir. Sincronia de histórico e configurações ficam em **Ajustes avançados**, que só o
+administrador da instalação vê. Prova de 11 de dezembro de 2026, em ambiente local com
+baseline: o cartão como o administrador da empresa o vê
+(`evidence/card-de-conexao/01-cliente.png`) e os ajustes abertos pelo administrador da
+instalação (`evidence/card-de-conexao/02-administrador-com-ajustes-abertos.png`).
+
+## Conversões: a página em seções nomeadas `[P1]`
+
+A aba Configuração de Configurações › Conversões deixou de ser uma pilha de blocos sem título.
+Cada assunto tem a sua seção (Regras gerais de envio, Meta Ads, Google Analytics 4, Google Ads,
+Origem pelo site, Conversões que não foram reportadas), com descrição de uma linha, selo de
+estado e índice lateral por âncoras. A explicação longa abre num ícone "i", e os subgrupos
+avançados de "Origem pelo site" começam recolhidos, com o estado no cabeçalho.
+
+Prova de 11 e 12 de dezembro de 2026, no navegador (Chromium, 1440 px e 390 px), com o Supabase
+local semeado pelo `seed-e2e-credentials.ts` e SEM conta de anúncio conectada: a página antes
+(`evidence/conversoes-layout/01-antes-pagina-inteira.png`), depois, com tudo recolhido
+(`evidence/conversoes-layout/02-depois-recolhido.png`), com grupos abertos
+(`evidence/conversoes-layout/03-depois-grupos-expandidos.png`), o balão de informação
+(`evidence/conversoes-layout/04-depois-balao-de-informacao.png`), o link "Como gerar o token"
+(`evidence/conversoes-layout/05-depois-link-como-gerar-o-token.png`) e no celular
+(`evidence/conversoes-layout/06-depois-mobile.png`).
+
+**Não provado por tela:** os grupos "Regras por etapa do funil" (Meta e Google Ads), que só
+aparecem com a conta conectada — cobertos por `tests/e2e/conversoes-reprocessamento.spec.ts` e
+pelos testes unitários de `GrupoRecolhivel`. Os links "Como gerar o token" apontam para
+`/app/ajuda` até existir artigo próprio (constantes em `_ajudaDeToken.ts`).
+
+### Nova proposta: negócio antigo, rascunho existente e descarte
+
+Prova de 11 de dezembro de 2026, com a versão compilada do app e Supabase local (cenário de 486 negócios).
+
+- Aberta por `?lead_id=` de um negócio de dois anos, a tela já o traz escolhido e sugere a validade configurada, de 10 dias (`evidence/propostas-nova-proposta/1-preselecao.png`).
+- Buscar `joao` encontra o negócio de João Conceição (`evidence/propostas-nova-proposta/2-busca.png`).
+- O rascunho sem itens não mostra total zerado (`evidence/propostas-nova-proposta/3-editor.png`).
+- Negócio que já tem rascunho oferece abrir, descartar e criar outro, ou cancelar (`evidence/propostas-nova-proposta/4-rascunho-existente.png`).
+- Descartar pede confirmação na janela do sistema (`evidence/propostas-nova-proposta/5-descartar.png`).
+
+## J77 — Hotelaria: instalar, ligar, cadastrar o hotel e a reserva chegar na conversa `[P0]` (2026-12-11)
+
+Módulo opcional `hotelaria` (ADR-0002, migration 9636; PR #5644). Guia de quem conecta um PMS:
+[`docs/integracao/hotelaria-adaptadores.md`](../integracao/hotelaria-adaptadores.md). Mapa vivo:
+[`docs/architecture/hotelaria.architecture.json`](../architecture/hotelaria.architecture.json).
+
+Spec: `tests/e2e/hotelaria-reserva-chega-na-conversa.spec.ts` (CI `e2e`, `SPECS_PARTE_7`). Capturas em
+`evidence/hotelaria/`.
+
+| Caso | O quê | Prioridade | Prova | Onde |
+|---|---|---|---|---|
+| J77.1 | Instalar "Hotelaria" em `/admin/modulos` (dono do servidor) | P0 | O cartão `modulo-hotelaria` fica "instalado" | spec, passo 1 |
+| J77.2 | Instalada mas desligada na empresa: `/app/hotelaria` não existe | P0 | Página "não encontrada", nenhum cartão do painel | spec, passo 2; `app/app/hotelaria/page.test.tsx` |
+| J77.3 | Ligar em Configurações › Hotelaria | P0 | O interruptor liga e aparece "Abrir hotéis" | spec, passo 3 |
+| J77.4 | Cadastrar o hotel e ler o endereço e o segredo na tela | P0 | "Hotel cadastrado", endereço `/api/v1/hotelaria/entrada/<token>` e o segredo uma vez | spec, passo 4 |
+| J77.5 | A primeira reserva chega pelo webhook com o segredo no cabeçalho | P0 | 200 com recibo `processado`; o hóspede em "Chegam hoje" no painel | spec, passos 5 e 7 |
+| J77.6 | O PMS reenvia a mesma entrega | P0 | 200 com recibo `repetido`; nada muda, nenhum evento a mais | spec, passo 6; `lib/hotelaria/ingestao.test.ts` |
+| J77.7 | A conversa do hóspede mostra a estadia | P0 | Bloco Hospedagem (aba Negócio) com o nome do hotel, sem transbordar a lateral | spec, passo 8 |
+| J77.8 | Entrega com campo faltando | P1 | 422 com `chegada: obrigatório`; a aba Conexão lista o recibo "Recusado" com o motivo | spec, passo 9 |
+| J77.9 | Tradutor: capturar uma reserva de exemplo, mapear, pré-visualizar e salvar | P1 | A pré-visualização mostra a reserva entendida; salvar apaga a amostra | `app/api/v1/hotelaria/propriedades/[id]/amostra` e `previa` (testes de rota); **sem spec de tela** |
+| J77.10 | Jornada pronta: criar as automações da estadia, desligadas | P1 | "{n} automações criadas." e as regras desligadas em `/app/webhooks` | `app/api/v1/hotelaria/propriedades/[id]/jornada/route.test.ts`; **sem spec de tela** |
+| J77.11 | Avaliação: check-out pede a nota; nota ≥ 4 manda o link; nota ≤ 2 vira tarefa | P1 | O evento `satisfaction.rated` aciona a regra certa | `lib/hotelaria/jornada.test.ts` e os testes do núcleo (`request_satisfaction`); **sem spec de tela** |
+
+**Não provado pela tela:** o envio real pelo WhatsApp (a spec não sobe WAHA), as mensagens da jornada pronta saindo
+nos dias certos (cron `hotelaria-data-da-estadia`) e a IA lendo a estadia numa conversa de verdade.
+
+## J78 — Materiais da empresa: editar, trocar os agentes, desativar e reativar `[P1]` (2026-12-12)
+
+Issue #6078, primeira fatia. Tela: Configurações › Materiais da empresa. Capturas em `evidence/materiais-editar/`.
+Percorrida com `next build` + `next start` sobre um Supabase local novo do `supabase/baseline.sql`, com dois agentes.
+A coluna "Prova" inclui o que o agente enxerga, lido do mesmo banco por `listarMateriaisDoAgente`.
+
+| Caso | O quê | Prioridade | Prova | Onde |
+|---|---|---|---|---|
+| J78.1 | Editar nome, "quando enviar" e agentes de um material já cadastrado | P1 | O cartão mostra o texto novo; o agente desligado deixa de receber o material e o ligado passa a receber com o texto novo | `evidence/materiais-editar/1-cartao.png`, `evidence/materiais-editar/2-editando.png`; `app/api/v1/materiais/[id]/route.test.ts` |
+| J78.2 | Desativar | P1 | Vai para "Materiais desativados", continua lá ao recarregar, e nenhum agente o recebe | `evidence/materiais-editar/3-desativado.png`; `tests/unit/materiais-da-empresa-na-tela.test.tsx` |
+| J78.3 | Reativar | P1 | Volta para a lista com os mesmos agentes | os mesmos testes |
+| J78.4 | Editar no celular (375 px) | P1 | `scrollWidth - clientWidth` = 0 | `evidence/materiais-editar/4-celular.png` |
+
+**Sem spec de tela no CI.** **Não provado pela tela:** o agente mandando o arquivo pelo WhatsApp depois da edição (a
+rodada não subiu WAHA nem chave de IA).

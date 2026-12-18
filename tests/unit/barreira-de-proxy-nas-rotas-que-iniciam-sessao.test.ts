@@ -56,6 +56,11 @@ describe("a barreira de proxy cobre toda rota que inicia sessão", () => {
     expect(barreira).toBeLessThan(fonte.indexOf("waha.startSession("));
   });
 
+  it.each(VIA_RECONNECT)("%s não repassa o proxy do número quando o pool manda", (rota) => {
+    // Repassar `opcoes.proxy` depois da barreira sobrescreve o proxy confirmado do pool.
+    expect(ler(rota)).toMatch(/proxyDeSaida !== undefined && !proxy\.barreira/);
+  });
+
   it("nenhum outro arquivo de app/ inicia sessão sem estar nesta lista", () => {
     const cobertas = new Set<string>([...VIA_CONECTOR, ...VIA_RECONNECT]);
     const soltas = arquivosTs("app").filter((f) => INICIA_SESSAO.test(ler(f)) && !cobertas.has(f));

@@ -10,6 +10,7 @@ import { requireSupportWrite } from "@/lib/impersonate/support";
  */
 import { randomUUID } from "node:crypto";
 import type { NextRequest } from "next/server";
+import { z } from "zod";
 
 import { connectWahaChannel, ChannelConnectionError } from "@/lib/channels/connect-waha";
 import { createAdminClient } from "@/lib/supabase/admin";
@@ -19,8 +20,12 @@ import { loadAuthUser } from "@/lib/auth/server";
 import { orgAtivaDaApi, requireRole } from "@/lib/auth/require-role";
 import { resolveAuthDual, tetoDeEscritaDoToken } from "@/lib/api/auth-dual";
 import { extractBearer } from "@/lib/mcp/auth";
-import { ARCHIVED_AT, queryTolerantToMissingArchived } from "@/lib/channels/archived";
-import { PROVIDERS_DE_MENSAGEM } from "@/lib/channels/capabilities";
+import {
+  ARCHIVED_AT,
+  isColumnMissing,
+  queryTolerantToMissingArchived,
+} from "@/lib/channels/archived";
+import { CHANNEL_PROVIDER_WAHA, PROVIDERS_DE_MENSAGEM } from "@/lib/channels/capabilities";
 import { createChannelSchema } from "@/lib/schemas/channels";
 import { createClient } from "@/lib/supabase/server";
 import { getWahaClient } from "@/lib/waha/client";
@@ -29,12 +34,23 @@ import { barreiraDeProxyDaRota, falhaDeProxyDaConexao } from "@/lib/waha/proxy-n
 import { traduzirLimiteDoPlano } from "@/lib/cobranca/limites";
 
 export const dynamic = "force-dynamic";
+const filtroDeArquivo = z.enum(["0", "1"]).nullable();
 
+/** Colunas que a lista de números entrega. `label_color` é acréscimo da #5469. */
 export const CHANNEL_COLUMNS =
   "id, provider, waha_session_name, display_name, phone_number, status, status_reason, last_health_check_at, last_status_change_at, daily_message_limit, is_warmup_complete, created_at, metadata";
 
+export const CHANNEL_COLUMNS_COM_COR = `${CHANNEL_COLUMNS}, label_color`;
+
 export async function GET(req: NextRequest): Promise<Response> {
   const requestId = randomUUID();
+  const archived = filtroDeArquivo.safeParse(req.nextUrl.searchParams.get("archived"));
+  if (!archived.success) {
+    return fail("validation_failed", "Informe se deseja os números arquivados.", 422, {
+      requestId,
+    });
+  }
+  const arquivados = archived.data === "1";
 
   // DOIS PORTÕES, UM CORPO (Spec 33, R3). O token `dsk_…` (escopo `mcp:read`,
   // papel membro) entra por `resolveAuthDual`; a sessão segue por
@@ -44,13 +60,23 @@ export async function GET(req: NextRequest): Promise<Response> {
     const authz = await resolveAuthDual(req, {
       requestId,
       resource: "channel_sessions",
-      role: "viewer",
+      role: arquivados ? "admin" : "viewer",
       scope: "mcp:read",
     });
     if (!authz.ok) return authz.response;
     const teto = await tetoDeEscritaDoToken(authz, "channel_sessions", requestId);
     if (teto) return teto;
-    return listarCanais(authz.supabase, authz.organizationId, requestId);
+    return listarCanais(authz.supabase, authz.organizationId, requestId, arquivados);
+  }
+
+  if (arquivados) {
+    const authz = await requireRole("admin", {
+      requestId,
+      resource: "channel_sessions",
+      allowPlatformAdmin: "leitura",
+    });
+    if (!authz.ok) return authz.response;
+    return listarCanais(await createClient(), authz.org.orgId, requestId, true);
   }
 
   const user = await loadAuthUser();
@@ -68,16 +94,50 @@ async function listarCanais(
   db: ReturnType<typeof createAdminClient>,
   organizationId: string,
   requestId: string,
+  arquivados = false,
 ): Promise<Response> {
-  const base = () =>
+  if (arquivados) {
+    const { data, error } = await db
+      .from("channel_sessions")
+      .select("id, display_name, phone_number, archived_at")
+      .eq("organization_id", organizationId)
+      .eq("provider", CHANNEL_PROVIDER_WAHA)
+      .not(ARCHIVED_AT, "is", null)
+      .not("phone_number", "is", null)
+      .order("archived_at", { ascending: false });
+    if (error)
+      return fail("internal_error", "Não foi possível ler os números anteriores.", 500, {
+        requestId,
+      });
+    return ok(
+      (data ?? []).map((canal) => ({
+        id: canal.id,
+        display_name: canal.display_name,
+        phone_number: canal.phone_number,
+        archived_at: canal.archived_at,
+      })),
+      { requestId },
+    );
+  }
+  // Os `select` são LITERAIS (e não uma coluna por parâmetro): o Supabase infere
+  // o tipo da linha do texto, e uma string variável cai em `GenericStringError`.
+  // O filtro de mensagem e arquivado é o mesmo nos dois; o que muda é a coluna
+  // da cor, que só existe depois da migration 9665.
+  const consultaComCor = () =>
     db
       .from("channel_sessions")
-      .select(CHANNEL_COLUMNS)
+      .select(CHANNEL_COLUMNS_COM_COR)
       .eq("organization_id", organizationId)
       // Só canal de MENSAGEM. A linha de chamada de voz (spec 18) mora na mesma
       // tabela, tem card próprio em Conexões e não tem `waha_session_name` nem
       // telefone: entrando aqui, ela vira um número a mais no seletor do inbox e
       // na barra lateral — sem nome, sem estado vigiado e sem para onde mandar.
+      .in("provider", [...PROVIDERS_DE_MENSAGEM]);
+  const consultaSemCor = () =>
+    db
+      .from("channel_sessions")
+      .select(CHANNEL_COLUMNS)
+      .eq("organization_id", organizationId)
       .in("provider", [...PROVIDERS_DE_MENSAGEM]);
   // Canais arquivados sobrevivem só como âncora das FKs RESTRICT
   // (conversations/messages). Para o usuário eles foram excluídos.
@@ -87,13 +147,28 @@ async function listarCanais(
   // devolveria 42703 → 500 → "Nenhum número conectado ainda", convidando o
   // operador a parear de novo um número que já está no ar. Sem a coluna, nada
   // está arquivado, e a lista sem o filtro é a lista certa (ver lib/channels/archived).
-  const { data, error, schemaOutdated } = await queryTolerantToMissingArchived(
-    () => base().is(ARCHIVED_AT, null).order("created_at", { ascending: true }),
-    () => base().order("created_at", { ascending: true }),
+  const comCor = await queryTolerantToMissingArchived(
+    () => consultaComCor().is(ARCHIVED_AT, null).order("created_at", { ascending: true }),
+    () => consultaComCor().order("created_at", { ascending: true }),
   );
-  if (error) return fail("internal_error", error.message, 500, { requestId });
+  // `label_color` chegou depois do código (migration 9665) e segue a mesma
+  // ordem de deploy. Num banco sem ela, o `select` inteiro volta 42703 — e a
+  // lista de números some de TODAS as telas, não só do rótulo. A segunda
+  // tentativa é a lista de antes: sem a cor, o rótulo fica com a derivada do id.
+  const semAColunaDaCor = isColumnMissing(comCor.error, "label_color");
+  const resultado = semAColunaDaCor
+    ? await queryTolerantToMissingArchived(
+        () => consultaSemCor().is(ARCHIVED_AT, null).order("created_at", { ascending: true }),
+        () => consultaSemCor().order("created_at", { ascending: true }),
+      )
+    : comCor;
+  if (resultado.error) return fail("internal_error", resultado.error.message, 500, { requestId });
 
-  return ok((data ?? []).map(semConfiguracaoInterna), {
+  // O front lê JSON: o que importa daqui para baixo é o `metadata`, e as duas
+  // ramificações (com e sem a coluna) não têm o mesmo tipo de linha.
+  const linhas = (resultado.data ?? []) as Array<Record<string, unknown>>;
+  const schemaOutdated = resultado.schemaOutdated || semAColunaDaCor;
+  return ok(linhas.map((canal) => semConfiguracaoInterna(canal)), {
     requestId,
     ...(schemaOutdated ? { meta: { schema_outdated: true } } : {}),
   });
@@ -165,6 +240,7 @@ export async function POST(req: NextRequest): Promise<Response> {
       userId: user.id,
       requestId,
       displayName: parsed.data.display_name,
+      guardarHistorico: parsed.data.guardar_historico,
       proxyAntesDoInicio: proxy.barreira,
     });
     return ok(result.channel, { requestId, status: result.replay ? 200 : 201 });

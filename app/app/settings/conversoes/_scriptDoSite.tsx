@@ -7,6 +7,7 @@ import { copyToClipboard } from "@/lib/clipboard";
 import { traduzir } from "@/lib/i18n/dicionario";
 import type { Idioma } from "@/lib/i18n/idiomas";
 import type { EstadoDaCaptura } from "@/lib/plataformas-de-anuncio/landing-config";
+import { DicaDeAjuda } from "./_dica";
 
 const subscribe = () => () => {};
 const clientOrigin = () => window.location.origin;
@@ -52,11 +53,8 @@ export function ScriptDoSite({
       : "";
   return (
     <section className="flex flex-col gap-3 rounded-md border p-4" data-testid="script-do-site">
-      <h2 className="text-lg font-semibold">{t("Script para instalar no site")}</h2>
       <p className="text-sm text-muted-foreground">
-        {t(
-          "Salve e ligue a captura do Google ou do site. Depois, copie este script uma única vez para todas as páginas do seu site, antes de fechar o head. Se trocar os números configurados, copie o script novamente.",
-        )}
+        {t("Copie uma vez para todas as páginas do site, antes de fechar o head.")}
       </p>
       {snippet ? (
         <>
@@ -79,26 +77,36 @@ export function ScriptDoSite({
           {t("O script aparece depois que uma captura ativa estiver salva.")}
         </p>
       )}
-      <p className="text-sm text-muted-foreground">
-        {t(
-          "Mantenha os links normais de WhatsApp nos botões. O script ajusta apenas os links dos números configurados, inclusive os adicionados depois. Sem origem reconhecida, o link original permanece.",
-        )}
-      </p>
-      <p className="text-sm text-muted-foreground">
-        {t(
-          "A origem fica na mesma aba e no mesmo domínio durante a navegação. Uma nova campanha substitui a anterior. Ao clicar, o CRM gera o código na mensagem; ele precisa ser enviado pelo visitante. A mensagem usada é a que você salvou na captura.",
-        )}
-      </p>
-      <p className="text-sm text-muted-foreground">
-        {t(
-          'Para não guardar a origem na aba, adicione data-storage="none" ao script. Para excluir um link, adicione data-rastreio-ignorar nele. Botões controlados apenas por JavaScript e links abreviados precisam de adaptação no site.',
-        )}
-      </p>
-      <p className="text-sm text-muted-foreground">
-        {t(
-          "Teste abrindo o site com os parâmetros de uma campanha, navegando para outra página e clicando no WhatsApp. Confira o código na mensagem e a origem no contato. UTMs identificam a campanha no CRM; não garantem atribuição de conversão pela Meta.",
-        )}
-      </p>
+      <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
+        {t("Instruções e opções do script")}
+        <DicaDeAjuda rotulo={t("Mais detalhes")}>
+          <p>
+            {t(
+              "Salve e ligue a captura do Google ou do site. Depois, copie este script uma única vez para todas as páginas do seu site, antes de fechar o head. Se trocar os números configurados, copie o script novamente.",
+            )}
+          </p>
+          <p>
+            {t(
+              "Mantenha os links normais de WhatsApp nos botões. O script ajusta apenas os links dos números configurados, inclusive os adicionados depois. Sem origem reconhecida, o link original permanece.",
+            )}
+          </p>
+          <p>
+            {t(
+              "A origem fica na mesma aba e no mesmo domínio durante a navegação. Uma nova campanha substitui a anterior. Ao clicar, o CRM gera o código na mensagem; ele precisa ser enviado pelo visitante. A mensagem usada é a que você salvou na captura.",
+            )}
+          </p>
+          <p>
+            {t(
+              'Para não guardar a origem na aba, adicione data-storage="none" ao script. Para excluir um link, adicione data-rastreio-ignorar nele. Botões controlados apenas por JavaScript e links abreviados precisam de adaptação no site.',
+            )}
+          </p>
+          <p>
+            {t(
+              "Teste abrindo o site com os parâmetros de uma campanha, navegando para outra página e clicando no WhatsApp. Confira o código na mensagem e a origem no contato. UTMs identificam a campanha no CRM; não garantem atribuição de conversão pela Meta.",
+            )}
+          </p>
+        </DicaDeAjuda>
+      </div>
     </section>
   );
 }

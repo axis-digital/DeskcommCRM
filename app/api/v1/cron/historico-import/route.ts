@@ -64,6 +64,10 @@ import {
 } from "@/lib/channels/historico/quedas";
 import { drenarMidiasPendentes, prepararBackfillDeMidia } from "@/lib/channels/historico/midia";
 import { rodarUmaRodada, TETO_PADRAO } from "@/lib/channels/historico/rodada";
+import {
+  finalizarPassagemDoPareamento,
+  prepararPareamentosAguardando,
+} from "@/lib/channels/historico/pareamento";
 import { recursoOcioso } from "@/lib/cron/piso-ocioso";
 import { logger } from "@/lib/logger";
 import { STATUS_OPERANTE, ehOperante, statusDaOrgEmbutida } from "@/lib/organizacao/operante";
@@ -124,6 +128,7 @@ interface Linha {
   channel_session_id: string;
   cursor: Record<string, unknown> | null;
   updated_at: string;
+  origem?: string;
   organizations?: { status?: string | null } | Array<{ status?: string | null }> | null;
 }
 
@@ -154,7 +159,7 @@ async function relerSeRodando(
 ): Promise<Linha | null> {
   const { data, error } = await admin
     .from("importacoes_de_historico")
-    .select("id, organization_id, channel_session_id, cursor, updated_at")
+    .select("id, organization_id, channel_session_id, cursor, updated_at, origem")
     .eq("id", l.id)
     .eq("organization_id", l.organization_id)
     .eq("status", "rodando")
@@ -207,6 +212,9 @@ async function handle(req: NextRequest): Promise<Response> {
     operantes = await organizacoesOperantes(admin);
   });
   for (const organizationId of operantes) {
+    await passo("preparar histórico do pareamento", async () => {
+      await prepararPareamentosAguardando(admin, organizationId);
+    });
     await passo("fechar avisos de cliente respondido", async () => {
       recuperacoes.avisosFechados += await fecharAvisosDeClienteRespondido(admin, organizationId);
     });
@@ -216,7 +224,7 @@ async function handle(req: NextRequest): Promise<Response> {
   const { data, error } = await admin
     .from("importacoes_de_historico")
     .select(
-      "id, organization_id, channel_session_id, cursor, updated_at, organizations:organization_id!inner(status)",
+      "id, organization_id, channel_session_id, cursor, updated_at, origem, organizations:organization_id!inner(status)",
     )
     .eq("status", "rodando")
     .eq("organizations.status", STATUS_OPERANTE)
@@ -278,15 +286,19 @@ async function handle(req: NextRequest): Promise<Response> {
       rodadas++;
       try {
         const r = await rodarUmaRodada(admin, l.id, TETO_PADRAO, { prazo: prazoDaPassada });
-        status[r.status] = (status[r.status] ?? 0) + 1;
-        if (r.status === "rodando") {
+        const estado =
+          l.origem === "pareamento"
+            ? await finalizarPassagemDoPareamento(admin, l.organization_id, l.id, r.status)
+            : r.status;
+        status[estado] = (status[estado] ?? 0) + 1;
+        if (estado === "rodando") {
           const relida = await relerSeRodando(admin, l);
           if (relida && andou(l.cursor, relida.cursor)) andaram.push(relida);
         }
-        if (r.status === "concluida" || r.status === "erro") {
+        if (estado === "concluida" || estado === "erro") {
           void audit({
             action:
-              r.status === "concluida"
+              estado === "concluida"
                 ? "channel.historico_import_completed"
                 : "channel.historico_import_failed",
             organizationId: l.organization_id,

@@ -13,6 +13,7 @@ export const dynamic = "force-dynamic";
  *   No padrão o dossiê não abriria, porque o negócio não está naquele quadro.
  * - Sem nenhum funil vivo, a lista em `/app/kanban/funis` tem o estado vazio
  *   que ensina a criar o primeiro.
+ * - `?lista=1` (o endereço da lista na upstream) redireciona para essa lista.
  * - O filtro de `organization_id` não é redundante com a RLS: ela libera todas
  *   as organizações do usuário (ver o cabeçalho de `funis/page.tsx`).
  */
@@ -26,6 +27,10 @@ export default async function FunilDaAbaPage({
   if (!activeOrg) redirect("/app");
 
   const params = await searchParams;
+  // `?lista=1` é o endereço da lista na upstream (links, atalhos e specs dela o
+  // usam); no fork a lista mora em `/app/kanban/funis`. Esta ponte evita que
+  // esses links caiam no quadro do funil padrão.
+  if (params.lista === "1") redirect("/app/kanban/funis");
   const leadId = typeof params.lead === "string" ? params.lead : null;
   const supabase = await createClient();
 

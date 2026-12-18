@@ -7,6 +7,7 @@
 # Uso:
 #   scripts/axis-sync-upstream.sh               # branch merge/upstream-AAAA-MM-DD + merge + gates
 #   scripts/axis-sync-upstream.sh --sem-testes  # pula typecheck/test:unit (só o merge)
+#   scripts/axis-sync-upstream.sh --ref v1.133.0  # traz uma tag/commit do upstream em vez da main
 #
 # Antes de mesclar, leia o que mudou: https://www.deskcomm.com.br/changelog
 set -euo pipefail
@@ -15,6 +16,17 @@ UPSTREAM_REMOTE="upstream"
 FORK_REMOTE="origin"
 BASE="$FORK_REMOTE/main"
 RODAR_TESTES=1
+UPSTREAM_REF=""
+ARGS=()
+
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --ref) [ $# -ge 2 ] || { echo "ERRO: --ref pede uma tag ou commit do upstream" >&2; exit 2; }; UPSTREAM_REF="$2"; shift 2 ;;
+    --ref=*) UPSTREAM_REF="${1#--ref=}"; shift ;;
+    *) ARGS+=("$1"); shift ;;
+  esac
+done
+set -- "${ARGS[@]+"${ARGS[@]}"}"
 
 for arg in "$@"; do
   case "$arg" in
@@ -23,7 +35,7 @@ for arg in "$@"; do
       echo "      push direto na main está bloqueado e o upstream entra por PR (branch merge/upstream-AAAA-MM-DD)." >&2
       exit 2 ;;
     --sem-testes) RODAR_TESTES=0 ;;
-    -h|--help) sed -n '2,11p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,12p' "$0"; exit 0 ;;
     *) echo "argumento desconhecido: $arg" >&2; exit 2 ;;
   esac
 done
@@ -45,14 +57,16 @@ git remote get-url "$UPSTREAM_REMOTE" >/dev/null 2>&1 || {
 # 2. Buscar o upstream (com tags, para saber a versão).
 git fetch "$UPSTREAM_REMOTE" --tags
 git fetch "$FORK_REMOTE"
+ALVO="${UPSTREAM_REF:-$UPSTREAM_REMOTE/main}"
+git rev-parse --verify --quiet "$ALVO^{commit}" >/dev/null || { echo "ERRO: $ALVO não existe (git fetch $UPSTREAM_REMOTE --tags)" >&2; exit 1; }
 
-read -r FRENTE ATRAS < <(git rev-list --left-right --count "$BASE...$UPSTREAM_REMOTE/main")
-VERSAO="$(git tag --merged "$UPSTREAM_REMOTE/main" --sort=-v:refname | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | head -1 || true)"
-echo "==> $BASE: $FRENTE commits à frente, $ATRAS atrás de $UPSTREAM_REMOTE/main (versão mais nova: ${VERSAO:-desconhecida})"
+read -r FRENTE ATRAS < <(git rev-list --left-right --count "$BASE...$ALVO")
+VERSAO="$(git tag --merged "$ALVO" --sort=-v:refname | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | head -1 || true)"
+echo "==> $BASE: $FRENTE commits à frente, $ATRAS atrás de $ALVO (versão mais nova: ${VERSAO:-desconhecida})"
 echo "    Leia o que mudou antes de mesclar: https://www.deskcomm.com.br/changelog"
 
 if [ "$ATRAS" = "0" ]; then
-  echo "==> nada a trazer: $BASE já contém $UPSTREAM_REMOTE/main."
+  echo "==> nada a trazer: $BASE já contém $ALVO."
   exit 0
 fi
 
@@ -65,7 +79,7 @@ fi
 git switch -c "$BRANCH" --no-track "$BASE"
 
 # 5. Merge (nunca rebase/reset/force).
-if ! git merge --no-ff --no-edit -m "merge: upstream/main $(date +%F) (${VERSAO:-sem tag})" "$UPSTREAM_REMOTE/main"; then
+if ! git merge --no-ff --no-edit -m "merge: $ALVO $(date +%F) (${VERSAO:-sem tag})" "$ALVO"; then
   echo
   echo "==> CONFLITO. Arquivos para resolver:"
   git diff --name-only --diff-filter=U | sed 's/^/    /'

@@ -90,7 +90,8 @@ async function postWaha(payload: unknown): Promise<number> {
   const res = await fetch(`${APP_URL}/api/v1/webhooks/waha/${token}`, {
     method: "POST",
     headers: { "content-type": "application/json" },
-    body: JSON.stringify(payload),
+    // O WAHA real manda `me` no envelope; a 9914 confirma o número do aparelho por ele.
+    body: JSON.stringify({ me: { id: "5531900000101@c.us" }, ...(payload as object) }),
   });
   return res.status;
 }

@@ -32,6 +32,7 @@ import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 
 import { carregarEnvLocal } from "../../scripts/lib/env-de-teste";
 import { lerCreds, loginComoAdmin } from "./helpers/login-admin";
+import { abrirAjustesAvancados, promoverAInstalacao } from "./helpers/ajustes-avancados";
 
 const env = carregarEnvLocal();
 const admin: SupabaseClient = createClient(
@@ -81,6 +82,7 @@ async function lerAllowSunday(sessionId: string): Promise<boolean | null | undef
  * canal — em falha ruidosa e imediata.
  */
 async function abrirFicha(page: Page): Promise<void> {
+  await abrirAjustesAvancados(page);
   await expect(page.getByText(CANAL).first()).toBeVisible({ timeout: 20_000 });
   const cartao = page
     .locator("div")
@@ -107,6 +109,16 @@ test.describe.configure({ timeout: 120_000 });
 test.describe("Proteção de envio: o Switch sabe dizer 'não mexi'", () => {
   let sessionId = "";
   let orgId = "";
+  let rebaixar = async () => {};
+
+  test.beforeAll(async () => {
+    const creds = lerCreds() as unknown as { users: { admin: { id: string } } };
+    rebaixar = await promoverAInstalacao(creds.users.admin.id);
+  });
+
+  test.afterAll(async () => {
+    await rebaixar();
+  });
 
   test.beforeEach(async () => {
     const creds = lerCreds() as unknown as { org_id: string };

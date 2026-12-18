@@ -23,6 +23,7 @@ import type { ReactNode } from "react";
 import type * as CanaisModule from "@/hooks/channels/useChannelSessions";
 import type { ChannelSession } from "@/hooks/channels/useChannelSessions";
 import type { PacingKnobs } from "@/lib/agent-engine/pacing/defaults";
+import { SPINNING_DEFAULTS, SPINNING_KNOB_BOUNDS } from "@/lib/agent-engine/spinning/defaults";
 import type { PacingKnobsItem } from "@/hooks/channels/usePacingKnobs";
 
 const getMock = vi.fn();
@@ -116,6 +117,11 @@ function itemDePacing(over: Partial<PacingKnobsItem> = {}): PacingKnobsItem {
     },
     effective: KNOBS,
     warmup: { number_activated_at: null, age_days: 0, skipped: false, cap_today: 20 },
+    spinning: {
+      effective: { ...SPINNING_DEFAULTS },
+      defaults: { ...SPINNING_DEFAULTS },
+      bounds: SPINNING_KNOB_BOUNDS,
+    },
     overrides: null,
     defaults: KNOBS,
     bounds: {
@@ -225,11 +231,12 @@ describe("#669 — painel não morre mudo quando a conexão sumiu da lista", () 
     listagem.data = [canal()];
     pacing.lista = []; // lista velha: a conexão existe, a ficha de pacing não chegou
 
-    render(wrap(<ConnectionsClient wahaConfigured />));
+    render(wrap(<ConnectionsClient wahaConfigured podeAjustar />));
 
     // Antes de abrir, nada de painel fantasma (o Sheet só monta quando pedido).
     expect(screen.queryByTestId("anti-ban-indisponivel")).toBeNull();
 
+    fireEvent.click(screen.getByRole("button", { name: "Ajustes avançados" }));
     fireEvent.click(screen.getByRole("button", { name: /Proteção de envio/ }));
 
     expect(await screen.findByTestId("anti-ban-indisponivel")).toBeInTheDocument();

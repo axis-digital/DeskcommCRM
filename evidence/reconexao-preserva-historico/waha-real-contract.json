@@ -1,0 +1,20 @@
+{
+  "image": "devlikeapro/waha:latest-2026.7.2",
+  "real_waha_http_contract": true,
+  "physical_pairing": false,
+  "create_http_status": 201,
+  "get_http_status": 200,
+  "start_http_status": 201,
+  "session_status": "STARTING",
+  "engine": {
+    "engine": "NOWEB"
+  },
+  "store_config": {
+    "enabled": true,
+    "fullSync": true
+  },
+  "groups_ignored": false,
+  "me_present": false,
+  "reported_version": "2026.7.2",
+  "reported_engine": "NOWEB"
+}

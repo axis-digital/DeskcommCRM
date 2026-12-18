@@ -33,6 +33,16 @@ import { listarLinks, metricasLinks } from "@/lib/plataformas-de-anuncio/rastrei
  * de billing e API tokens na mesma prancheta. Mesmo gate de `settings/marca`.
  */
 import { ScriptDoSite } from "./_scriptDoSite";
+import { DicaDeAjuda } from "./_dica";
+import { GrupoRecolhivel } from "./_grupoRecolhivel";
+import { AJUDA_CONEXAO_GOOGLE, AJUDA_TOKEN_META } from "./_ajudaDeToken";
+import {
+  NavegacaoDeConversoes,
+  SecaoDeConversoes,
+  SubgrupoDeConversoes,
+  type EstadoDaSecao,
+  type ItemDaNavegacao,
+} from "./_secaoDeConversoes";
 import { redirect } from "next/navigation";
 
 import { requireAuth, resolveActiveOrg } from "@/lib/auth/server";
@@ -57,6 +67,7 @@ import {
 } from "@/lib/plataformas-de-anuncio/google/config";
 import { lerEstadoDaConexaoGa4 } from "@/lib/plataformas-de-anuncio/ga4/credencial";
 import { lerEstadoDaConexaoGoogle } from "@/lib/plataformas-de-anuncio/google/estado-da-conexao";
+import { listarContasDeConversao } from "@/lib/plataformas-de-anuncio/google/contas-de-conversao";
 import { lerEstadoDaCaptura } from "@/lib/plataformas-de-anuncio/landing-config";
 import { createAdminClient } from "@/lib/supabase/admin";
 
@@ -66,6 +77,8 @@ import { HistoricoDeEnvios } from "./_historico";
 import { HistoricoDeCliques } from "./_historicoCliques";
 import { lerHistoricoDeCliques } from "@/lib/conversoes/historico-de-cliques";
 import { DiagnosticoGoogle } from "./_diagnostico";
+import { RaioXDeRastreamento } from "./_raioX";
+import { lerRaioXDeRastreamento } from "@/lib/conversoes/raio-x-rastreamento";
 import {
   lerDiagnosticoGoogle,
   lerFiltros,
@@ -75,6 +88,8 @@ import {
 import { FormularioDeCapturaDeUtm } from "./_formCapturaDeUtm";
 import { FormularioDeConversoes } from "./_form";
 import { FormularioDeConversoesGoogle } from "./_formGoogle";
+import { DestinosVendaGoogle } from "./_destinosVendaGoogle";
+import { listarDestinosVendaGoogle } from "@/lib/conversoes/destinos-venda-google";
 import { IdentidadeDaConversao } from "./_identidadeDaMeta";
 import { VendaPeloCanal } from "./_vendaPeloCanal";
 import { OrigemPorHorario } from "./_origemPorHorario";
@@ -151,6 +166,8 @@ export default async function ConversoesPage({
     regrasMeta,
     estadoGa4,
     regrasGa4,
+    contasGoogleSugeridas,
+    destinosVendaGoogle,
   ] = await Promise.all([
     lerEstadoDaConexao(admin, activeOrg.orgId),
     lerPendencias(admin, activeOrg.orgId),
@@ -179,12 +196,28 @@ export default async function ConversoesPage({
     // Conexão GA4 desligada ou sem Measurement ID não entra no script do site.
     lerEstadoDaConexaoGa4(admin, activeOrg.orgId).catch(() => null),
     listarRegrasGa4(admin, activeOrg.orgId).catch(() => null),
+    // A MESMA autorização que o envio usa (#5359): a lista da tela e a
+    // validação da gravação leem daqui, nunca das contas de relatório.
+    aba === "configuracao"
+      ? listarContasDeConversao(admin, activeOrg.orgId).catch(() => null)
+      : null,
+    aba === "configuracao" || aba === "diagnostico"
+      ? listarDestinosVendaGoogle(admin, activeOrg.orgId).catch(() => null)
+      : null,
   ]);
   // O nome que a pessoa reconhece para cada evento de etapa, das duas
   // plataformas — o Histórico e as pendências leem daqui.
   const nomePorEtapa = new Map((etapas.data ?? []).map((e) => [e.id, e.name]));
   const rotulosDeEtapa = [
-    ...(regrasGoogle ?? []).map((r) => ({ eventName: r.eventName, label: r.label })),
+    ...new Map(
+      (regrasGoogle ?? []).map((r) => [
+        r.eventName,
+        {
+          eventName: r.eventName,
+          label: nomePorEtapa.get(r.stageId) ?? r.eventName,
+        },
+      ]),
+    ).values(),
     ...(regrasMeta ?? []).map((r) => ({
       eventName: r.eventName,
       label: nomePorEtapa.get(r.stageId) ?? "",
@@ -260,14 +293,22 @@ export default async function ConversoesPage({
       ? await lerHistoricoDeCliques(admin, activeOrg.orgId).catch(() => null)
       : null;
   const diagnostico =
-    aba === "diagnostico"
+    aba === "diagnostico" && destinosVendaGoogle !== null
       ? await lerDiagnosticoGoogle(admin, activeOrg.orgId, {
           instalacaoConfigurada: googleAdsEstaConfigurado(estadoGoogle.api),
           habilitada: estadoGoogle.habilitada,
           temRefreshToken: estadoGoogle.temRefreshToken,
           customerId: estadoGoogle.customerId,
-          temAcaoDeVenda: Boolean(estadoGoogle.conversionActionId),
+          temAcaoDeVenda:
+            Boolean(estadoGoogle.conversionActionId) ||
+            Boolean(destinosVendaGoogle?.some((d) => d.enabled)),
           etapasAbertas: etapasAbertas.length,
+        }).catch(() => null)
+      : null;
+  const raioX =
+    aba === "diagnostico"
+      ? await lerRaioXDeRastreamento(admin, activeOrg.orgId, {
+          exigirGoogleCustomerId: Boolean(destinosVendaGoogle?.some((d) => d.enabled)),
         }).catch(() => null)
       : null;
 
@@ -299,17 +340,81 @@ export default async function ConversoesPage({
     `${t("Olá! Vim pelo site.")} ${codigoDeExemplo}`.trim(),
   )}`;
 
+  // O estado de cada plataforma, dito em palavras: o selo da seção e o ponto da
+  // navegação leem daqui, e nenhum dos dois depende só de cor.
+  const estadoMeta: EstadoDaSecao = estado.conectada
+    ? estado.habilitada
+      ? { rotulo: t("Conectada"), tom: "ok" }
+      : { rotulo: t("Envio pausado"), tom: "atencao" }
+    : vendaPeloCanal
+      ? { rotulo: t("Pelo canal da conversa"), tom: "ok" }
+      : { rotulo: t("Não conectada"), tom: "neutro" };
+  const estadoGa4Selo: EstadoDaSecao = estadoGa4?.configurada
+    ? estadoGa4.enabled
+      ? { rotulo: t("Ligado"), tom: "ok" }
+      : { rotulo: t("Desligado"), tom: "atencao" }
+    : { rotulo: t("Não configurado"), tom: "neutro" };
+  const estadoGoogleSelo: EstadoDaSecao = !googleAdsEstaConfigurado(estadoGoogle.api)
+    ? { rotulo: t("Indisponível nesta instalação"), tom: "neutro" }
+    : estadoGoogle.temRefreshToken
+      ? estadoGoogle.habilitada
+        ? { rotulo: t("Conectado"), tom: "ok" }
+        : { rotulo: t("Envio pausado"), tom: "atencao" }
+      : { rotulo: t("Não conectado"), tom: "neutro" };
+  const estadoPendencias: EstadoDaSecao =
+    pendencias.length === 0
+      ? { rotulo: t("Sem pendências"), tom: "ok" }
+      : {
+          rotulo: `${pendencias.length} ${t(pendencias.length === 1 ? "pendência" : "pendências")}`,
+          tom: "atencao",
+        };
+  const resumoDasRegras = (lista: ReadonlyArray<{ enabled: boolean }> | null) => {
+    const ativas = (lista ?? []).filter((r) => r.enabled).length;
+    return ativas === 0
+      ? t("Nenhuma regra ativa")
+      : `${ativas} ${t(ativas === 1 ? "regra ativa" : "regras ativas")}`;
+  };
+  const resumoDaCaptura = (c: { habilitada: boolean; whatsappE164: string } | null) =>
+    !c
+      ? t("Não configurado")
+      : c.habilitada
+        ? `${t("Ligado")} · ${c.whatsappE164}`
+        : t("Desligado");
+  const resumoDoScript =
+    capturaGoogle?.habilitada ||
+    estadoDaCaptura?.habilitada ||
+    (estadoGa4?.enabled && estadoGa4.measurementId)
+      ? t("Pronto para copiar")
+      : t("Aguardando captura ligada");
+  const secoes: ItemDaNavegacao[] = [
+    { id: "regras-gerais", rotulo: t("Regras gerais") },
+    { id: "meta-ads", rotulo: "Meta Ads", estado: estadoMeta },
+    { id: "google-analytics-4", rotulo: "Google Analytics 4", estado: estadoGa4Selo },
+    { id: "google-ads", rotulo: "Google Ads", estado: estadoGoogleSelo },
+    { id: "origem-pelo-site", rotulo: t("Origem pelo site") },
+    { id: "pendencias", rotulo: t("Pendências"), estado: estadoPendencias },
+  ];
+
   return (
-    <div className="flex h-full flex-col gap-6 overflow-y-auto p-6">
+    <div className="flex h-full flex-col gap-4 overflow-y-auto p-6">
       <CabecalhoDaSubTela titulo={t("Conversões")} idioma={idioma}>
-        <p className="max-w-2xl text-sm text-muted-foreground">
-          {t(
-            "Quando um negócio que veio de anúncio é marcado como ganho, o valor da venda volta para a plataforma que trouxe o cliente. É esse retorno que ensina o anúncio a procurar mais gente parecida com quem comprou.",
-          )}
-        </p>
+        <div className="flex items-start gap-1.5">
+          <p className="max-w-2xl text-sm leading-snug text-muted-foreground">
+            {t(
+              "Devolve ao anúncio as vendas fechadas, para a plataforma achar clientes parecidos.",
+            )}
+          </p>
+          <DicaDeAjuda rotulo={t("Mais detalhes")}>
+            <p>
+              {t(
+                "Quando um negócio que veio de anúncio é marcado como ganho, o valor da venda volta para a plataforma que trouxe o cliente. É esse retorno que ensina o anúncio a procurar mais gente parecida com quem comprou.",
+              )}
+            </p>
+          </DicaDeAjuda>
+        </div>
       </CabecalhoDaSubTela>
 
-      <nav className="flex gap-1 border-b" aria-label={t("Seções de conversões")}>
+      <nav className="flex gap-1 overflow-x-auto border-b" aria-label={t("Seções de conversões")}>
         {(
           [
             ["configuracao", t("Configuração")],
@@ -323,9 +428,10 @@ export default async function ConversoesPage({
             href={chave === "configuracao" ? "?" : `?aba=${chave}`}
             aria-current={aba === chave ? "page" : undefined}
             className={
+              // Sem -mb-px: overflow-x-auto força overflow-y auto, e o -mb-px transbordava 1px na vertical.
               aba === chave
-                ? "-mb-px border-b-2 border-primary px-3 py-2 text-sm font-medium"
-                : "px-3 py-2 text-sm text-muted-foreground hover:text-foreground"
+                ? "shrink-0 border-b-2 border-primary px-3 py-2 text-sm font-medium whitespace-nowrap"
+                : "shrink-0 px-3 py-2 text-sm whitespace-nowrap text-muted-foreground hover:text-foreground"
             }
           >
             {rotulo}
@@ -375,13 +481,24 @@ export default async function ConversoesPage({
           </p>
         )
       ) : aba === "diagnostico" ? (
-        diagnostico ? (
-          <DiagnosticoGoogle itens={diagnostico} idioma={idioma} />
-        ) : (
-          <p className="rounded-md border p-4 text-sm">
-            {t("Não consegui ler o diagnóstico agora. Atualize a página em instantes.")}
-          </p>
-        )
+        <div className="flex flex-col gap-8">
+          {raioX ? (
+            <RaioXDeRastreamento resumo={raioX} idioma={idioma} />
+          ) : (
+            <p className="rounded-md border p-4 text-sm">
+              {t(
+                "Não consegui ler o raio-x de rastreamento agora. Atualize a página em instantes.",
+              )}
+            </p>
+          )}
+          {diagnostico ? (
+            <DiagnosticoGoogle itens={diagnostico} idioma={idioma} />
+          ) : (
+            <p className="rounded-md border p-4 text-sm">
+              {t("Não consegui ler o diagnóstico agora. Atualize a página em instantes.")}
+            </p>
+          )}
+        </div>
       ) : (
         <>
           {erroDoGoogle && (
@@ -414,226 +531,306 @@ export default async function ConversoesPage({
             </div>
           )}
 
-          <FormularioDeConversoes estado={estado} idioma={idioma} />
-          {organizacao.error || !linhaDaOrganizacao ? (
-            <p role="alert" className="rounded-md border border-destructive/40 p-4 text-sm">
-              {t(
-                "Não foi possível ler a ativação de LeadSubmitted. Atualize a página para tentar novamente.",
-              )}
-            </p>
-          ) : (
-            <LeadSubmittedCausal
-              key={`${activeOrg.orgId}:${ativacaoLeadMeta(linhaDaOrganizacao.meta_lead_birth_enabled_at) !== null}`}
-              ligado={ativacaoLeadMeta(linhaDaOrganizacao.meta_lead_birth_enabled_at) !== null}
-              idioma={idioma}
+          <div className="grid gap-5 lg:grid-cols-[11rem_minmax(0,1fr)] lg:gap-8">
+            <NavegacaoDeConversoes
+              titulo={t("Nesta página")}
+              rotuloDaNavegacao={t("Seções da configuração")}
+              itens={secoes}
             />
-          )}
-          <VendaPeloCanal
-            ligada={vendaPeloCanal}
-            idioma={idioma}
-            temCanalQueEnvia={temCanalQueEnvia}
-          />
-          <EnviarSemOrigem
-            ligada={enviarSemOrigemLigado(linhaDaOrganizacao?.settings)}
-            idioma={idioma}
-          />
-          {estado.conectada && (
-            <IdentidadeDaConversao
-              pageId={identidadeMeta.pageId}
-              whatsappBusinessAccountId={identidadeMeta.whatsappBusinessAccountId}
-              idioma={idioma}
-            />
-          )}
-          {(estado.conectada || vendaPeloCanal) && !etapas.error && regrasMeta && (
-            <RegrasDeConversaoMeta
-              etapas={etapasAbertas}
-              regras={regrasMeta}
-              idioma={idioma}
-              conexaoDireta={estado.conectada}
-            />
-          )}
-          <section className="flex flex-col gap-4" aria-labelledby="titulo-ga4">
-            <h2 id="titulo-ga4" className="text-lg font-semibold">
-              {t("Google Analytics 4")}
-            </h2>
-            {estadoGa4 && <FormularioDoGa4 estado={estadoGa4} idioma={idioma} />}
-            {estadoGa4?.configurada && sugestoesGa4 && (
-              <RegrasSugeridasGa4 sugestoes={sugestoesGa4} idioma={idioma} />
-            )}
-            {estadoGa4?.configurada && !etapas.error && regrasGa4 && (
-              // A chave muda quando as regras mudam (ex.: "Aplicar sugestões"):
-              // o editor guarda rascunho em estado, e um rascunho velho salvo
-              // depois desligaria as regras recém-criadas.
-              <RegrasDeConversaoGa4
-                key={regrasGa4.map((r) => `${r.stageId}:${r.enabled}:${r.ga4Event}`).join("|")}
-                etapas={etapasDoGa4}
-                regras={regrasGa4}
-                idioma={idioma}
-              />
-            )}
-          </section>
-          <FormularioDeConversoesGoogle
-            estado={estadoGoogle}
-            idioma={idioma}
-            configurado={googleAdsEstaConfigurado(estadoGoogle.api)}
-            dataManagerConfigurado={googleAdsEstaConfigurado("data_manager")}
-            falta={faltaParaConectarOGoogleAds(estadoGoogle.api)}
-            podeCriarAcao={googleAdsEstaConfigurado("google_ads")}
-          />
-          {googleAdsEstaConfigurado(estadoGoogle.api) && !etapas.error && regrasGoogle && (
-            <RegrasDeConversaoGoogle
-              etapas={etapasAbertas}
-              regras={regrasGoogle}
-              idioma={idioma}
-              podeCriarAcao={
-                googleAdsEstaConfigurado("google_ads") &&
-                estadoGoogle.temRefreshToken &&
-                Boolean(estadoGoogle.customerId)
-              }
-            />
-          )}
+            <div className="flex max-w-4xl min-w-0 flex-col gap-7 [&_p]:leading-snug">
+              <SecaoDeConversoes
+                id="regras-gerais"
+                titulo={t("Regras gerais de envio")}
+                descricao={t("Valem para todas as plataformas conectadas abaixo.")}
+              >
+                <EnviarSemOrigem
+                  ligada={enviarSemOrigemLigado(linhaDaOrganizacao?.settings)}
+                  idioma={idioma}
+                />
+              </SecaoDeConversoes>
 
-          {slug && (
-            <FormularioDeCapturaDeUtm
-              plataforma="google"
-              estado={capturaGoogle}
-              idioma={idioma}
-              slug={slug}
-              numerosConectados={numerosConectados}
-            />
-          )}
-
-          <p className="text-sm text-muted-foreground">
-            {t(
-              "Aceite da API não confirma atribuição ao anúncio. Confira os diagnósticos no gerenciador da plataforma. Depois de corrigir uma pendência, use o botão de reprocessamento.",
-            )}
-          </p>
-          <section className="flex flex-col gap-3">
-            <div className="flex items-baseline justify-between">
-              <h2 className="text-lg font-semibold">{t("Conversões que não foram reportadas")}</h2>
-              <span className="text-sm text-muted-foreground">
-                {enviadas} {t("conversões aceitas pela plataforma")}
-              </span>
-            </div>
-
-            {pendencias.length === 0 ? (
-              <p className="rounded-md border p-4 text-sm text-muted-foreground">
-                {/*
-              Ausência de pendência tem DUAS causas com significados opostos, e
-              dizer só "tudo certo" esconderia a segunda: ou nada falhou, ou nunca
-              fechou uma venda vinda de anúncio. Quem acabou de conectar precisa
-              saber que a lista vazia ainda não prova que funciona.
-            */}
-                {t(
-                  "Nenhuma pendência. Ainda pode não haver vendas ou qualificações com origem em anúncio.",
+              <SecaoDeConversoes
+                id="meta-ads"
+                titulo="Meta Ads"
+                descricao={t(
+                  "Devolve à Meta as vendas e as etapas do funil que vieram de anúncio.",
                 )}
-              </p>
-            ) : (
-              <div className="overflow-x-auto rounded-md border">
-                <table className="w-full text-sm">
-                  <thead className="bg-muted/50 text-left">
-                    <tr>
-                      <th className="p-3 font-medium">{t("Negócio")}</th>
-                      <th className="p-3 font-medium">{t("Evento")}</th>
-                      <th className="p-3 font-medium">{t("Origem")}</th>
-                      <th className="p-3 font-medium">{t("Valor")}</th>
-                      <th className="p-3 font-medium">{t("O que houve")}</th>
-                      <th className="p-3 font-medium">{t("Quando")}</th>
-                      <th className="p-3 font-medium">{t("Próximo passo")}</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {pendencias.map((p) => (
-                      <tr key={`${p.leadId}:${p.evento}`} className="border-t align-top">
-                        <td className="p-3">
-                          <LinkDoNegocio className="underline underline-offset-2" leadId={p.leadId}>
-                            {p.tituloDoLead ?? t("(sem título)")}
-                          </LinkDoNegocio>
-                        </td>
-                        <td className="p-3">{t(rotuloDoEvento(p.evento, rotulosDeEtapa))}</td>
-                        <td className="p-3">
-                          {p.plataforma === "meta_ads"
-                            ? "Meta Ads"
-                            : p.plataforma === "google_ads"
-                              ? "Google Ads"
-                              : "—"}
-                        </td>
-                        <td className="p-3 whitespace-nowrap">
-                          {p.valorCentavos === null ? "—" : formatCentsBRL(p.valorCentavos)}
-                        </td>
-                        <td className="p-3">
-                          <span>{t(MOTIVO_LEGIVEL[p.motivo ?? ""] ?? p.motivo ?? "—")}</span>
-                          {p.detalhe && (
-                            <span className="mt-1 block text-xs text-muted-foreground">
-                              {p.detalhe}
-                            </span>
+                estado={estadoMeta}
+                ajuda={{ href: AJUDA_TOKEN_META, rotulo: t("Como gerar o token") }}
+              >
+                <SubgrupoDeConversoes titulo={t("Conexão")}>
+                  <FormularioDeConversoes estado={estado} idioma={idioma} />
+                </SubgrupoDeConversoes>
+                <SubgrupoDeConversoes titulo={t("O que enviar e por onde")}>
+                  {organizacao.error || !linhaDaOrganizacao ? (
+                    <p role="alert" className="rounded-md border border-destructive/40 p-4 text-sm">
+                      {t(
+                        "Não foi possível ler a ativação de LeadSubmitted. Atualize a página para tentar novamente.",
+                      )}
+                    </p>
+                  ) : (
+                    <LeadSubmittedCausal
+                      key={`${activeOrg.orgId}:${ativacaoLeadMeta(linhaDaOrganizacao.meta_lead_birth_enabled_at) !== null}`}
+                      ligado={
+                        ativacaoLeadMeta(linhaDaOrganizacao.meta_lead_birth_enabled_at) !== null
+                      }
+                      idioma={idioma}
+                    />
+                  )}
+                  <VendaPeloCanal
+                    ligada={vendaPeloCanal}
+                    idioma={idioma}
+                    temCanalQueEnvia={temCanalQueEnvia}
+                  />
+                  {estado.conectada && (
+                    <IdentidadeDaConversao
+                      pageId={identidadeMeta.pageId}
+                      whatsappBusinessAccountId={identidadeMeta.whatsappBusinessAccountId}
+                      idioma={idioma}
+                    />
+                  )}
+                </SubgrupoDeConversoes>
+                {(estado.conectada || vendaPeloCanal) && !etapas.error && regrasMeta && (
+                  <GrupoRecolhivel
+                    id="regras-meta"
+                    titulo={t("Regras por etapa do funil")}
+                    resumo={resumoDasRegras(regrasMeta)}
+                  >
+                    <RegrasDeConversaoMeta
+                      etapas={etapasAbertas}
+                      regras={regrasMeta}
+                      idioma={idioma}
+                      conexaoDireta={estado.conectada}
+                    />
+                  </GrupoRecolhivel>
+                )}
+              </SecaoDeConversoes>
+
+              <SecaoDeConversoes
+                id="google-analytics-4"
+                titulo="Google Analytics 4"
+                descricao={t(
+                  "Envia as vendas e as etapas do funil ao GA4 pelo Measurement Protocol.",
+                )}
+                estado={estadoGa4Selo}
+                ajuda={{ href: AJUDA_CONEXAO_GOOGLE, rotulo: t("Como conectar o Google") }}
+              >
+                {estadoGa4 && <FormularioDoGa4 estado={estadoGa4} idioma={idioma} />}
+                {estadoGa4?.configurada && sugestoesGa4 && (
+                  <RegrasSugeridasGa4 sugestoes={sugestoesGa4} idioma={idioma} />
+                )}
+                {estadoGa4?.configurada && !etapas.error && regrasGa4 && (
+                  // A chave muda quando as regras mudam (ex.: "Aplicar sugestões"):
+                  // o editor guarda rascunho em estado, e um rascunho velho salvo
+                  // depois desligaria as regras recém-criadas.
+                  <RegrasDeConversaoGa4
+                    key={regrasGa4.map((r) => `${r.stageId}:${r.enabled}:${r.ga4Event}`).join("|")}
+                    etapas={etapasDoGa4}
+                    regras={regrasGa4}
+                    idioma={idioma}
+                  />
+                )}
+              </SecaoDeConversoes>
+
+              <SecaoDeConversoes
+                id="google-ads"
+                titulo="Google Ads"
+                descricao={t(
+                  "Importa as vendas como conversão offline, por conta e ação de conversão.",
+                )}
+                estado={estadoGoogleSelo}
+                ajuda={{ href: AJUDA_CONEXAO_GOOGLE, rotulo: t("Como conectar o Google") }}
+              >
+                <SubgrupoDeConversoes titulo={t("Conexão")}>
+                  <FormularioDeConversoesGoogle
+                    estado={estadoGoogle}
+                    idioma={idioma}
+                    configurado={googleAdsEstaConfigurado(estadoGoogle.api)}
+                    dataManagerConfigurado={googleAdsEstaConfigurado("data_manager")}
+                    falta={faltaParaConectarOGoogleAds(estadoGoogle.api)}
+                    podeCriarAcao={googleAdsEstaConfigurado("google_ads")}
+                  />
+                </SubgrupoDeConversoes>
+                {googleAdsEstaConfigurado(estadoGoogle.api) && estadoGoogle.temRefreshToken && (
+                  <DestinosVendaGoogle
+                    key={`${activeOrg.orgId}:${destinosVendaGoogle === null ? "erro" : "lido"}`}
+                    destinos={destinosVendaGoogle}
+                    idioma={idioma}
+                    categoria={estadoGoogle.categoriaDaVenda ?? "PURCHASE"}
+                    contasSugeridas={contasGoogleSugeridas?.ok ? contasGoogleSugeridas.contas : []}
+                    podeCriarAcao={googleAdsEstaConfigurado("google_ads")}
+                  />
+                )}
+                {googleAdsEstaConfigurado(estadoGoogle.api) && !etapas.error && regrasGoogle && (
+                  <GrupoRecolhivel
+                    id="regras-google"
+                    titulo={t("Regras por etapa do funil")}
+                    resumo={resumoDasRegras(regrasGoogle)}
+                  >
+                    <RegrasDeConversaoGoogle
+                      etapas={etapasAbertas}
+                      regras={regrasGoogle}
+                      idioma={idioma}
+                      contaPadraoId={estadoGoogle.customerId}
+                      contaPadraoMcc={estadoGoogle.loginCustomerId}
+                      contasSugeridas={
+                        contasGoogleSugeridas?.ok ? contasGoogleSugeridas.contas : []
+                      }
+                      autorizacaoDeEnvio={
+                        estadoGoogle.temRefreshToken
+                          ? {
+                              customerId: estadoGoogle.customerId,
+                              loginCustomerId: estadoGoogle.loginCustomerId,
+                            }
+                          : null
+                      }
+                      listaIndisponivel={
+                        contasGoogleSugeridas !== null && !contasGoogleSugeridas.ok
+                      }
+                      podeCriarAcao={
+                        googleAdsEstaConfigurado("google_ads") && estadoGoogle.temRefreshToken
+                      }
+                    />
+                  </GrupoRecolhivel>
+                )}
+              </SecaoDeConversoes>
+
+              <SecaoDeConversoes
+                id="origem-pelo-site"
+                titulo={t("Origem pelo site")}
+                descricao={t(
+                  "Faz a conversa que nasce na sua página entrar no CRM já com a campanha de origem.",
+                )}
+              >
+                <SubgrupoDeConversoes
+                  titulo={t("Endereço de captura (recomendado)")}
+                  rotuloDaDica={t("Mais detalhes")}
+                  dica={
+                    <p>
+                      {t(
+                        "O botão da página aponta para um endereço do CRM, que guarda a origem e abre o WhatsApp. Um endereço por plataforma.",
+                      )}
+                    </p>
+                  }
+                >
+                  {slug && (
+                    <GrupoRecolhivel
+                      id="captura-google"
+                      titulo={t("Endereço de captura — Google Ads")}
+                      resumo={resumoDaCaptura(capturaGoogle)}
+                    >
+                      <FormularioDeCapturaDeUtm
+                        plataforma="google"
+                        estado={capturaGoogle}
+                        idioma={idioma}
+                        slug={slug}
+                        numerosConectados={numerosConectados}
+                      />
+                    </GrupoRecolhivel>
+                  )}
+                  {/*
+          O endereço de captura é o caminho RECOMENDADO, e o código acima
+          continua valendo: quem já montou link com ele não precisa mexer em
+          nada. A diferença é quem monta o marcador — lá é a página, aqui é o
+          servidor, e por isso só este dispensa script.
+        */}
+                  {slug ? (
+                    <GrupoRecolhivel
+                      id="captura-meta"
+                      titulo={t("Endereço de captura — Meta Ads")}
+                      resumo={resumoDaCaptura(estadoDaCaptura)}
+                    >
+                      <FormularioDeCapturaDeUtm
+                        estado={estadoDaCaptura}
+                        idioma={idioma}
+                        slug={slug}
+                        numerosConectados={numerosConectados}
+                      />
+                    </GrupoRecolhivel>
+                  ) : (
+                    <div className="rounded-md border border-amber-500/40 bg-amber-500/10 p-4 text-sm">
+                      {t(
+                        "Esta organização ainda não tem um apelido de URL, e o endereço de captura precisa de um. Fale com quem administra o servidor.",
+                      )}
+                    </div>
+                  )}
+                </SubgrupoDeConversoes>
+                <GrupoRecolhivel
+                  id="script-do-site"
+                  titulo={t("Script para instalar no site")}
+                  resumo={resumoDoScript}
+                >
+                  {slug ? (
+                    <ScriptDoSite
+                      slug={slug}
+                      google={capturaGoogle}
+                      meta={estadoDaCaptura}
+                      ga4MeasurementId={
+                        estadoGa4?.enabled && estadoGa4.measurementId
+                          ? estadoGa4.measurementId
+                          : null
+                      }
+                      idioma={idioma}
+                    />
+                  ) : null}
+                </GrupoRecolhivel>
+                <GrupoRecolhivel
+                  id="link-manual"
+                  resumo={t("Opcional")}
+                  titulo={t("Alternativa: link do WhatsApp com código")}
+                  rotuloDaDica={t("Mais detalhes")}
+                  dica={
+                    <>
+                      <p>
+                        {t(
+                          "Quando a pessoa vê a campanha numa página sua e toca num botão que abre o WhatsApp, o link desse botão pode levar a origem junto. O código abaixo vai no texto da mensagem, e a conversa entra no CRM já com a origem do site.",
+                        )}
+                      </p>
+                      <ul className="flex list-disc flex-col gap-1.5 pl-4">
+                        <li>
+                          {t(
+                            "O código vale só na primeira mensagem do contato: quem recebe um link encaminhado não ganha a origem de quem encaminhou.",
                           )}
-                        </td>
-                        <td className="p-3 whitespace-nowrap text-muted-foreground">
-                          {new Date(p.tentadoEm).toLocaleString(idioma)}
-                        </td>
-                        <td className="p-3">
-                          <ReprocessarConversao
-                            leadId={p.leadId}
-                            idioma={idioma}
-                            evento={p.evento}
-                          />
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            )}
-          </section>
-
-          {/*
-        Condição 3 da decisão da #924: "quem opera encontra a explicação de como
-        montar o link do WhatsApp com o código".
-
-        Mora nesta tela porque esta é a tela da atribuição — a mesma que já
-        responde "a Meta recebeu minhas vendas?". O mecanismo do site não tem
-        outra superfície: sem este texto, o contrato do link existiria só no
-        código, e quem monta o botão da landing page não teria onde descobrir o
-        formato nem os limites.
-      */}
-          {slug ? (
-            <ScriptDoSite
-              slug={slug}
-              google={capturaGoogle}
-              meta={estadoDaCaptura}
-              ga4MeasurementId={
-                estadoGa4?.enabled && estadoGa4.measurementId ? estadoGa4.measurementId : null
-              }
-              idioma={idioma}
-            />
-          ) : null}
-          <section className="flex flex-col gap-3">
-            <h2 className="text-lg font-semibold">{t("Quem chegou pelo site")}</h2>
-            <p className="max-w-2xl text-sm text-muted-foreground">
-              {t(
-                "Quando a pessoa vê a campanha numa página sua e toca num botão que abre o WhatsApp, o link desse botão pode levar a origem junto. O código abaixo vai no texto da mensagem, e a conversa entra no CRM já com a origem do site.",
-              )}
-            </p>
-
-            <div className="rounded-md border p-4 text-sm">
-              <p className="font-medium">{t("Como montar o link do botão")}</p>
-              <ol className="mt-2 flex list-decimal flex-col gap-2 pl-5">
-                <li>
-                  {t(
-                    "Monte o texto que a pessoa vai enviar — uma saudação basta — e termine com o código.",
-                  )}
-                </li>
-                <li>
-                  {t(
-                    "Troque o número pelo WhatsApp da empresa e o texto pelo seu, mantendo o código no fim:",
-                  )}
-                </li>
-              </ol>
-              <code className="mt-3 block overflow-x-auto rounded-md bg-muted/50 p-2 text-xs break-all">
-                {linkDeExemplo}
-              </code>
-              {/*
+                        </li>
+                        <li>
+                          {t(
+                            "Ele nunca sobrescreve uma origem já gravada, inclusive a de anúncio: quem chegou do Meta ou do Google antes mantém o anúncio.",
+                          )}
+                        </li>
+                        <li>
+                          {t(
+                            "Só campos de campanha viajam no código, e nenhum dado pessoal: nome, telefone, e-mail e documento ficam de fora.",
+                          )}{" "}
+                          {t("O código inteiro tem um teto de")} {TAMANHO_MAXIMO_DO_CODIGO}{" "}
+                          {t("caracteres.")}
+                        </li>
+                        <li>
+                          {t(
+                            'A origem aparece na ficha do contato e no filtro "Site (landing page)" da lista de contatos.',
+                          )}
+                        </li>
+                      </ul>
+                    </>
+                  }
+                >
+                  <div className="rounded-md border p-4 text-sm">
+                    <p className="font-medium">{t("Como montar o link do botão")}</p>
+                    <ol className="mt-2 flex list-decimal flex-col gap-2 pl-5">
+                      <li>
+                        {t(
+                          "Monte o texto que a pessoa vai enviar — uma saudação basta — e termine com o código.",
+                        )}
+                      </li>
+                      <li>
+                        {t(
+                          "Troque o número pelo WhatsApp da empresa e o texto pelo seu, mantendo o código no fim:",
+                        )}
+                      </li>
+                    </ol>
+                    <code className="mt-3 block overflow-x-auto rounded-md bg-muted/50 p-2 text-xs break-all">
+                      {linkDeExemplo}
+                    </code>
+                    {/*
             A LISTA DE CHAVES VEM DO MÓDULO, e não da frase — mesma razão que o
             exemplo logo acima é gerado e não escrito à mão. Enquanto os nomes
             moravam dentro do texto traduzido, acrescentar uma chave exigia
@@ -643,57 +840,111 @@ export default async function ConversoesPage({
             O nome entra FORA do `t()` de propósito: `traduzir()` casa a string
             EXATA, e um template literal não casaria chave nenhuma.
           */}
-              <p className="mt-3 text-xs text-muted-foreground">
-                {t("Este exemplo foi gerado por esta tela. Os campos que o código aceita são:")}{" "}
-                {CHAVES_DE_UTM.join(", ")}.
-              </p>
+                    <p className="mt-3 text-xs text-muted-foreground">
+                      {t(
+                        "Este exemplo foi gerado por esta tela. Os campos que o código aceita são:",
+                      )}{" "}
+                      {CHAVES_DE_UTM.join(", ")}.
+                    </p>
+                  </div>
+                </GrupoRecolhivel>
+              </SecaoDeConversoes>
+
+              <SecaoDeConversoes
+                id="pendencias"
+                titulo={t("Conversões que não foram reportadas")}
+                descricao={t("Vendas que a plataforma não aceitou. Corrija o motivo e reprocesse.")}
+                rotuloDaDica={t("Mais detalhes")}
+                dica={
+                  <p>
+                    {t(
+                      "Aceite da API não confirma atribuição ao anúncio. Confira os diagnósticos no gerenciador da plataforma. Depois de corrigir uma pendência, use o botão de reprocessamento.",
+                    )}
+                  </p>
+                }
+                estado={estadoPendencias}
+              >
+                <div className="flex flex-col gap-3">
+                  <p className="text-sm text-muted-foreground">
+                    {enviadas} {t("conversões aceitas pela plataforma")}
+                  </p>
+
+                  {pendencias.length === 0 ? (
+                    <p className="rounded-md border p-4 text-sm text-muted-foreground">
+                      {/*
+              Ausência de pendência tem DUAS causas com significados opostos, e
+              dizer só "tudo certo" esconderia a segunda: ou nada falhou, ou nunca
+              fechou uma venda vinda de anúncio. Quem acabou de conectar precisa
+              saber que a lista vazia ainda não prova que funciona.
+            */}
+                      {t(
+                        "Nenhuma pendência. Ainda pode não haver vendas ou qualificações com origem em anúncio.",
+                      )}
+                    </p>
+                  ) : (
+                    <div className="overflow-x-auto rounded-md border">
+                      <table className="w-full text-sm">
+                        <thead className="bg-muted/50 text-left">
+                          <tr>
+                            <th className="p-3 font-medium">{t("Negócio")}</th>
+                            <th className="p-3 font-medium">{t("Evento")}</th>
+                            <th className="p-3 font-medium">{t("Origem")}</th>
+                            <th className="p-3 font-medium">{t("Valor")}</th>
+                            <th className="p-3 font-medium">{t("O que houve")}</th>
+                            <th className="p-3 font-medium">{t("Quando")}</th>
+                            <th className="p-3 font-medium">{t("Próximo passo")}</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {pendencias.map((p) => (
+                            <tr key={`${p.leadId}:${p.evento}`} className="border-t align-top">
+                              <td className="p-3">
+                                <LinkDoNegocio
+                                  className="underline underline-offset-2"
+                                  leadId={p.leadId}
+                                >
+                                  {p.tituloDoLead ?? t("(sem título)")}
+                                </LinkDoNegocio>
+                              </td>
+                              <td className="p-3">{t(rotuloDoEvento(p.evento, rotulosDeEtapa))}</td>
+                              <td className="p-3">
+                                {p.plataforma === "meta_ads"
+                                  ? "Meta Ads"
+                                  : p.plataforma === "google_ads"
+                                    ? "Google Ads"
+                                    : "—"}
+                              </td>
+                              <td className="p-3 whitespace-nowrap">
+                                {p.valorCentavos === null ? "—" : formatCentsBRL(p.valorCentavos)}
+                              </td>
+                              <td className="p-3">
+                                <span>{t(MOTIVO_LEGIVEL[p.motivo ?? ""] ?? p.motivo ?? "—")}</span>
+                                {p.detalhe && (
+                                  <span className="mt-1 block text-xs text-muted-foreground">
+                                    {p.detalhe}
+                                  </span>
+                                )}
+                              </td>
+                              <td className="p-3 whitespace-nowrap text-muted-foreground">
+                                {new Date(p.tentadoEm).toLocaleString(idioma)}
+                              </td>
+                              <td className="p-3">
+                                <ReprocessarConversao
+                                  leadId={p.leadId}
+                                  idioma={idioma}
+                                  evento={p.evento}
+                                />
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  )}
+                </div>
+              </SecaoDeConversoes>
             </div>
-
-            {/*
-          O endereço de captura é o caminho RECOMENDADO, e o código acima
-          continua valendo: quem já montou link com ele não precisa mexer em
-          nada. A diferença é quem monta o marcador — lá é a página, aqui é o
-          servidor, e por isso só este dispensa script.
-        */}
-            {slug ? (
-              <FormularioDeCapturaDeUtm
-                estado={estadoDaCaptura}
-                idioma={idioma}
-                slug={slug}
-                numerosConectados={numerosConectados}
-              />
-            ) : (
-              <div className="rounded-md border border-amber-500/40 bg-amber-500/10 p-4 text-sm">
-                {t(
-                  "Esta organização ainda não tem um apelido de URL, e o endereço de captura precisa de um. Fale com quem administra o servidor.",
-                )}
-              </div>
-            )}
-
-            <ul className="flex max-w-2xl list-disc flex-col gap-2 pl-5 text-sm text-muted-foreground">
-              <li>
-                {t(
-                  "O código vale só na primeira mensagem do contato: quem recebe um link encaminhado não ganha a origem de quem encaminhou.",
-                )}
-              </li>
-              <li>
-                {t(
-                  "Ele nunca sobrescreve uma origem já gravada, inclusive a de anúncio: quem chegou do Meta ou do Google antes mantém o anúncio.",
-                )}
-              </li>
-              <li>
-                {t(
-                  "Só campos de campanha viajam no código, e nenhum dado pessoal: nome, telefone, e-mail e documento ficam de fora.",
-                )}{" "}
-                {t("O código inteiro tem um teto de")} {TAMANHO_MAXIMO_DO_CODIGO} {t("caracteres.")}
-              </li>
-              <li>
-                {t(
-                  'A origem aparece na ficha do contato e no filtro "Site (landing page)" da lista de contatos.',
-                )}
-              </li>
-            </ul>
-          </section>
+          </div>
         </>
       )}
     </div>

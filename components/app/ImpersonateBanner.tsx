@@ -87,7 +87,18 @@ export function ImpersonateBanner({
             ? ` — ${t("Somente leitura")}`
             : ` — ${t("Edição permitida")}`)}
       </span>
-      <Button size="sm" variant="outline" onClick={handleEnd} disabled={busy || !hidratado}>
+      {/* O banner é amarelo FIXO (`amber-100`), nos dois temas. O `outline` herda
+          `text-text`, que no tema escuro é quase branco: texto claro sobre amarelo
+          (1,01:1) numa única saída da sessão de suporte. Aqui o botão é sólido
+          escuro com texto claro, e não depende do tema: #fffbeb sobre #461901 =
+          14,5:1 (piso WCAG AA: 4,5:1). */}
+      <Button
+        size="sm"
+        variant="outline"
+        className="border-amber-950 bg-amber-950 text-amber-50 hover:border-amber-900 hover:bg-amber-900 hover:text-amber-50"
+        onClick={handleEnd}
+        disabled={busy || !hidratado}
+      >
         {impersonating.agencyId ? t("Voltar à agência") : t("Sair do acompanhamento")}
       </Button>
     </div>
