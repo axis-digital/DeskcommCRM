@@ -31,3 +31,20 @@ export const TETO_DO_DOWNLOAD_MS = 15_000;
  * `tests/unit/historico-cron.test.ts`.
  */
 export const MARGEM_PARA_CHAMADA_MS = 15_000;
+
+/**
+ * Tempo da chamada que as rodadas EXTRAS do cron deixam para a drenagem da mídia
+ * do histórico (#87), que roda depois delas com o mesmo prazo. A primeira passada
+ * usa o prazo inteiro, como sempre; as seguintes param quando o que sobra é só
+ * esta reserva. Maior que `MARGEM_PARA_CHAMADA_MS`: a drenagem precisa dessa
+ * margem para começar um download, e a última chamada da rodada extra pode
+ * terminar um pouco depois de ela parar de chamar o canal.
+ */
+export const RESERVA_DA_MIDIA_MS = 20_000;
+
+/**
+ * Teto de passadas por chamada do cron. Cada passada roda uma rodada de cada
+ * importação que andou na anterior; o prazo é o que costuma parar o laço, e
+ * este teto o fecha quando as rodadas são instantâneas (nada a ler no canal).
+ */
+export const PASSADAS_POR_CHAMADA = 10;
