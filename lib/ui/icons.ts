@@ -93,6 +93,7 @@ import {
   MessageCircle as MessageCircleLucide,
   MessageCircleMore as MessageCircleMoreLucide,
   MessageSquare as MessageSquareLucide,
+  MessageSquareText as MessageSquareTextLucide,
   Mic as MicLucide,
   MicOff as MicOffLucide,
   MonitorPlay as MonitorPlayLucide,
@@ -122,6 +123,7 @@ import {
   Search as SearchLucide,
   Send as SendLucide,
   Settings as SettingsLucide,
+  ShieldAlert as ShieldAlertLucide,
   ShieldCheck as ShieldCheckLucide,
   Signpost as SignpostLucide,
   SkipForward as SkipForwardLucide,
@@ -143,6 +145,7 @@ import {
   Wifi as WifiLucide,
   WifiOff as WifiOffLucide,
   Workflow as WorkflowLucide,
+  Wrench as WrenchLucide,
   X as XLucide,
   type LucideIcon,
   type LucideProps,
@@ -214,6 +217,7 @@ export const Storefront = /* @__PURE__ */ axisIcon(StoreLucide, "Storefront");
 export const Robot = /* @__PURE__ */ axisIcon(BotLucide, "Robot");
 export const Sparkle = /* @__PURE__ */ axisIcon(SparklesLucide, "Sparkle");
 export const ShieldCheck = /* @__PURE__ */ axisIcon(ShieldCheckLucide, "ShieldCheck");
+export const ShieldWarning = /* @__PURE__ */ axisIcon(ShieldAlertLucide, "ShieldWarning");
 export const Gear = /* @__PURE__ */ axisIcon(SettingsLucide, "Gear");
 export const House = /* @__PURE__ */ axisIcon(HouseLucide, "House");
 export const Buildings = /* @__PURE__ */ axisIcon(Building2Lucide, "Buildings");
@@ -328,6 +332,7 @@ export const CaretLeft = /* @__PURE__ */ axisIcon(ChevronLeftLucide, "CaretLeft"
 export const CaretRight = /* @__PURE__ */ axisIcon(ChevronRightLucide, "CaretRight");
 export const SignOut = /* @__PURE__ */ axisIcon(LogOutLucide, "SignOut");
 export const WebhooksLogo = /* @__PURE__ */ axisIcon(WebhookLucide, "WebhooksLogo");
+export const Wrench = /* @__PURE__ */ axisIcon(WrenchLucide, "Wrench");
 export const PuzzlePiece = /* @__PURE__ */ axisIcon(PuzzleLucide, "PuzzlePiece");
 export const UploadSimple = /* @__PURE__ */ axisIcon(UploadLucide, "UploadSimple");
 export const Signpost = /* @__PURE__ */ axisIcon(SignpostLucide, "Signpost");
@@ -366,6 +371,7 @@ export const TriangleAlert = Warning;
 export const KeyRound = Key;
 export const HelpCircle = Question;
 export const MessageSquare = /* @__PURE__ */ axisIcon(MessageSquareLucide, "MessageSquare");
+export const ChatText = /* @__PURE__ */ axisIcon(MessageSquareTextLucide, "ChatText");
 export const Package = /* @__PURE__ */ axisIcon(PackageLucide, "Package");
 export const Trash2 = Trash;
 export const ChevronDown = CaretDown;
@@ -414,5 +420,6 @@ export const MessengerLogo = brandIcon("M128,24A104,104,0,0,0,36.18,176.88L24.83
 export const TelegramLogo = brandIcon("M228.88,26.19a9,9,0,0,0-9.16-1.57L17.06,103.93a14.22,14.22,0,0,0,2.43,27.21L72,141.45V200a15.92,15.92,0,0,0,10,14.83,15.91,15.91,0,0,0,17.51-3.73l25.32-26.26L165,220a15.88,15.88,0,0,0,10.51,4,16.3,16.3,0,0,0,5-.79,15.85,15.85,0,0,0,10.67-11.63L231.77,35A9,9,0,0,0,228.88,26.19ZM175.53,208,92.85,135.5l119-85.29Z", "TelegramLogo");
 export const GoogleLogo = brandIcon("M128,24A104,104,0,1,0,232,128,104,104,0,0,0,128,24Zm0,184A80,80,0,1,1,181.34,68.37a8,8,0,0,1-10.67,11.92A64,64,0,1,0,191.5,136H128a8,8,0,0,1,0-16h72a8,8,0,0,1,8,8A80.09,80.09,0,0,1,128,208Z", "GoogleLogo");
 export const TiktokLogo = brandIcon("M232,80v40a8,8,0,0,1-8,8,103.25,103.25,0,0,1-48-11.71V156a76,76,0,0,1-152,0c0-36.9,26.91-69.52,62.6-75.88A8,8,0,0,1,96,88v42.69a8,8,0,0,1-4.57,7.23A20,20,0,1,0,120,156V24a8,8,0,0,1,8-8h40a8,8,0,0,1,8,8,48.05,48.05,0,0,0,48,48A8,8,0,0,1,232,80Z", "TiktokLogo");
+export const YoutubeLogo = brandIcon("M234.33,69.52a24,24,0,0,0-14.49-16.4C185.56,39.88,131,40,128,40s-57.56-.12-91.84,13.12a24,24,0,0,0-14.49,16.4C19.08,79.5,16,97.74,16,128s3.08,48.5,5.67,58.48a24,24,0,0,0,14.49,16.41C69,215.56,120.4,216,127.34,216h1.32c6.94,0,58.37-.44,91.18-13.11a24,24,0,0,0,14.49-16.41c2.59-10,5.67-28.22,5.67-58.48S236.92,79.5,234.33,69.52Zm-73.74,65-40,28A8,8,0,0,1,108,156V100a8,8,0,0,1,12.59-6.55l40,28a8,8,0,0,1,0,13.1Z", "YoutubeLogo");
 export const CurrencyDollar = DollarSign;
 export const PaintBrush = Palette;

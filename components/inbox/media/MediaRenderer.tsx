@@ -133,7 +133,7 @@ function TranscricaoDoAudio({ message, agora }: { message: Message; agora: numbe
       <>
         <span
           data-testid="rotulo-transcricao"
-          className="text-[10px] tracking-wide uppercase opacity-70"
+          className="text-xs tracking-wide uppercase opacity-70"
         >
           {t("Transcrição")}
         </span>

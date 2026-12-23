@@ -10,6 +10,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 
 import { encontrarContatoPorTelefoneComNome } from "@/lib/channels/contato-por-telefone";
 import { camposCpfParaGravar, hashCpf, normalizeCpf } from "@/lib/contacts/cpf";
+import { perfilDaOrganizacao } from "@/lib/legal/perfil-do-pais";
 import { logger } from "@/lib/logger";
 import { normalizePhoneBR } from "@/lib/webhooks/inbound";
 import type { PedidoNuvemshop } from "./pedido-nuvemshop";
@@ -164,12 +165,16 @@ export async function resolverContatoDoPedido(
 
   if (decisao.acao === "sem_chave") return null;
 
+  // O documento é normalizado pelo PERFIL DO PAÍS da organização (#5285), como no
+  // cadastro pela tela e na importação. Só se consulta quando há CPF a gravar.
+  const documentoDoPais = async () => (await perfilDaOrganizacao(admin, ctx.orgId)).documento;
+
   if (decisao.acao === "usar") {
     const { name, email, cpf } = decisao.completar;
     const patch: Record<string, unknown> = {};
     if (name) patch.name = name;
     if (email) patch.email = email;
-    if (cpf) Object.assign(patch, await camposCpfParaGravar(admin, cpf));
+    if (cpf) Object.assign(patch, await camposCpfParaGravar(admin, cpf, await documentoDoPais()));
     if (Object.keys(patch).length > 0) {
       const { error } = await admin
         .from("contacts")
@@ -191,7 +196,9 @@ export async function resolverContatoDoPedido(
       name: decisao.dados.name,
       phone_number: decisao.dados.phone_number,
       email: decisao.dados.email,
-      ...(decisao.dados.cpf ? await camposCpfParaGravar(admin, decisao.dados.cpf) : {}),
+      ...(decisao.dados.cpf
+        ? await camposCpfParaGravar(admin, decisao.dados.cpf, await documentoDoPais())
+        : {}),
       source: "nuvemshop",
       source_metadata: { store_id: ctx.storeId, customer_id: ctx.customerId },
     })

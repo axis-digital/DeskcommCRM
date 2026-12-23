@@ -99,6 +99,10 @@ beforeEach(() => {
     conversation_id: "conv1",
     channel_session_id: "s1",
     type: "audio",
+    // Áudio RECEBIDO do cliente: só mídia que veio do canal é baixada dele
+    // (`midiaVeioDoCanal`); sem isto o worker pula e o cenário nem começa.
+    direction: "inbound",
+    sent_via: null,
     body: null,
     media_url: "http://origem-de-teste/audio",
     media_mime: "audio/ogg",

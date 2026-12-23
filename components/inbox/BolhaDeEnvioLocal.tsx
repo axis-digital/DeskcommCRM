@@ -54,7 +54,7 @@ export function BolhaDeEnvioLocal({ envio, onTentarDeNovo, onDescartar }: Props)
 
         {envio.legenda && <p className="whitespace-pre-wrap wrap-anywhere leading-snug">{envio.legenda}</p>}
 
-        <div className="mt-1 flex items-center justify-end gap-1 text-[10px]" role="status">
+        <div className="mt-1 flex items-center justify-end gap-1 text-xs" role="status">
           {falhou ? (
             <span className="inline-flex items-center gap-0.5 font-semibold text-destructive" title={envio.erro ? t(envio.erro) : undefined}>
               <WarningOctagon size={10} weight="fill" aria-hidden /> {t("Não enviada")}
