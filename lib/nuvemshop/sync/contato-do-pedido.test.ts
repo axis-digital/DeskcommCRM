@@ -110,7 +110,12 @@ function criarAdmin(respostas: Resp[]) {
     from(table: string) {
       const c: Chamada = { table, op: "select", filtros: [] };
       chamadas.push(c);
-      const resolver = (): Resp => respostas.shift() ?? { data: null, error: null };
+      // O documento do cliente é normalizado pelo PERFIL DO PAÍS da organização (#5285):
+      // a leitura de `organizations` não faz parte da fila de respostas de `contacts`.
+      const resolver = (): Resp =>
+        table === "organizations"
+          ? { data: { country: "BR" }, error: null }
+          : (respostas.shift() ?? { data: null, error: null });
       const b: Record<string, unknown> = {
         select: () => b,
         update: (patch: unknown) => ((c.op = "update"), (c.payload = patch), b),
@@ -140,7 +145,7 @@ describe("resolverContatoDoPedido", () => {
   it("buscas por e-mail e CPF filtram organização, não mesclado e não anonimizado", async () => {
     const { admin, chamadas } = criarAdmin([]);
     await resolverContatoDoPedido(admin, ctx, chaves({ telefone: null }));
-    const buscas = chamadas.filter((c) => c.op === "select");
+    const buscas = chamadas.filter((c) => c.op === "select" && c.table === "contacts");
     expect(buscas).toHaveLength(2);
     for (const b of buscas) {
       expect(b.table).toBe("contacts");

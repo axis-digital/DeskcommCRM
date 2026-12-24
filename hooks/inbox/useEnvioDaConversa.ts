@@ -1,42 +1,49 @@
 "use client";
-import { useEffect, useState } from "react";
 
 import { useAuth } from "@/hooks/auth/AuthProvider";
 import { useT } from "@/hooks/i18n/useT";
 import type { ConversationWithContact } from "@/hooks/inbox/useConversationsRealtime";
-import { estadoDaJanela } from "@/lib/channels/janela";
-import { motivoDaJanelaFechada, motivoDoContato } from "@/lib/inbox/motivo-do-envio-bloqueado";
-
-/** O relógio da janela anda sozinho: a janela que vence com a tela aberta precisa fechar o envio. */
-const TICK_DA_JANELA_MS = 30_000;
+import { useAgoraDaTela } from "@/hooks/system/useAgoraDaTela";
+import { travasDoComposer } from "@/lib/inbox/travas-do-composer";
 
 /**
- * POR QUE O COMPOSER NÃO PODE ENVIAR AGORA. Fonte ÚNICA, usada pela Inbox e
- * pelo dossiê do funil.
+ * POR QUE O COMPOSER NÃO PODE ENVIAR AGORA, para quem monta o composer FORA do
+ * `InboxLayout` — hoje o dossiê do funil (`ConversaEmbutida`).
  *
- * Antes isto morava inline no `InboxLayout`. Levar o composer para o dossiê sem
- * extrair daqui criaria a segunda regra de bloqueio que o próprio `InboxLayout`
- * proíbe ("dois caminhos para desabilitar o mesmo composer divergem, e o segundo
- * esquece de cobrir o áudio ou o anexo").
+ * Fork Axis. A regra em si mora em `lib/inbox/travas-do-composer.ts` (upstream):
+ * a Inbox e o chat flutuante chamam essa função, e este hook chama a MESMA, só
+ * acrescentando o que um hook sabe e a função pura não — o relógio da janela
+ * (que vence com a tela aberta) e o usuário logado. Uma cópia da regra aqui é o
+ * que o próprio `travasDoComposer` proíbe: a correção entra numa tela e o dossiê
+ * deixa sair o que a Inbox barra.
+ *
+ * O dossiê não aplica a trava "assumir antes de responder" nem sabe se a pessoa
+ * participa do atendimento; por isso `bloquearAteAssumir` fica indefinido (trava
+ * desligada) e esses dois campos das travas não são devolvidos.
  */
 export function useEnvioDaConversa(conversa: ConversationWithContact | null) {
   const t = useT();
   // `useAuth` e não `useUser`: é a leitura que o `InboxLayout` sempre fez, e os
   // testes da Inbox mockam esta.
   const { user } = useAuth();
-  const [agora, setAgora] = useState(() => new Date());
-  useEffect(() => {
-    const id = setInterval(() => setAgora(new Date()), TICK_DA_JANELA_MS);
-    return () => clearInterval(id);
-  }, []);
+  // O mesmo relógio da Inbox (#6512): anda a cada 30 s, e a janela que vence com
+  // a tela aberta fecha o envio sem recarregar.
+  const agora = useAgoraDaTela();
 
-  const provider = conversa?.channel_sessions?.provider ?? null;
-  const janela = estadoDaJanela(provider, conversa?.last_inbound_at ?? null, agora);
-  const motivoDaJanela = motivoDaJanelaFechada(janela, provider, t);
   const somenteLeitura = user.support?.access_mode === "support_readonly";
-  const blockedReason = somenteLeitura
-    ? "Acompanhamento somente leitura"
-    : motivoDoContato(conversa?.contacts, t);
+  const travas = travasDoComposer(conversa, {
+    agora,
+    t,
+    usuarioId: user.id ?? null,
+    suporteSomenteLeitura: somenteLeitura,
+    bloquearAteAssumir: undefined,
+    participaDoAtendimento: false,
+  });
 
-  return { motivoDaJanela, blockedReason, fechada: conversa?.status === "closed", somenteLeitura };
+  return {
+    motivoDaJanela: travas.janelaFechada,
+    blockedReason: travas.blockedReason,
+    fechada: travas.disabled,
+    somenteLeitura,
+  };
 }

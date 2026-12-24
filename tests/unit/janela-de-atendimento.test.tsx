@@ -151,25 +151,34 @@ describe("os elos que somem sem barulho", () => {
     // Reusa o `blockedReason` que já existe — um segundo mecanismo de bloqueio
     // divergiria, e o segundo esqueceria de cobrir o áudio ou o anexo.
     const fonte = readFileSync("components/inbox/InboxLayout.tsx", "utf8");
-    // A regra mora em `useEnvioDaConversa` (fonte única, usada também pelo
-    // dossiê do funil); a Inbox só a consome.
-    expect(fonte, "a Inbox não consome a fonte única").toMatch(/useEnvioDaConversa\(/);
+    // A regra mora em `travasDoComposer` (fonte única): a Inbox e o chat
+    // flutuante a chamam, e o hook do dossiê do funil (fork Axis) também.
+    expect(fonte, "a Inbox não consome a fonte única").toMatch(/travasDoComposer\(/);
+    expect(fonte).toMatch(/motivoDaJanela/);
     // Por prop PRÓPRIA, não por `blockedReason`: a primeira versão passava por
     // ali e levava a nota interna junto, que nunca chega ao cliente.
     expect(fonte, "o motivo da janela não chega ao composer").toMatch(
-      /janelaFechada=\{envio\.motivoDaJanela\}/,
+      /janelaFechada=\{motivoDaJanela\}/,
     );
+    const travas = readFileSync("lib/inbox/travas-do-composer.ts", "utf8");
+    expect(travas, "as travas não calculam o motivo da janela").toMatch(/motivoDaJanelaFechada\(/);
+    // O dossiê não pode ter uma segunda regra: o hook delega à MESMA função.
     const hook = readFileSync("hooks/inbox/useEnvioDaConversa.ts", "utf8");
-    expect(hook, "o hook não calcula o motivo da janela").toMatch(/motivoDaJanelaFechada\(/);
+    expect(hook, "o hook do dossiê não delega às travas").toMatch(/travasDoComposer\(/);
   });
 
   it("e o bloqueio VENCE sozinho com a aba aberta", () => {
     // Sem relógio, quem deixa o inbox aberto a tarde inteira seguiria com o
-    // composer liberado numa conversa que já venceu.
-    // O relógio vive no hook, e é ele que a Inbox e o dossiê compartilham.
-    const fonte = readFileSync("hooks/inbox/useEnvioDaConversa.ts", "utf8");
-    expect(fonte).toMatch(/setAgora\(/);
-    expect(fonte).toMatch(/setInterval/);
+    // composer liberado numa conversa que já venceu. Desde o #6512 o relógio é
+    // `useAgoraDaTela` (hidrata no instante do servidor e anda a cada 30 s); o
+    // andar está provado por comportamento em hooks/system/useAgoraDaTela.test.tsx,
+    // e aqui se prende só que o layout ainda o usa para a janela.
+    const fonte = readFileSync("components/inbox/InboxLayout.tsx", "utf8");
+    expect(fonte).toMatch(/const agoraJanela = useAgoraDaTela\(agoraInicial\)/);
+    // O dossiê do funil (fork Axis) não tem outro relógio: o hook que ele consome
+    // usa o MESMO `useAgoraDaTela`, e a janela que vence lá também fecha o envio.
+    const hook = readFileSync("hooks/inbox/useEnvioDaConversa.ts", "utf8");
+    expect(hook).toMatch(/useAgoraDaTela\(/);
   });
 
   it("a nota interna NÃO é barrada pela janela", () => {
@@ -190,7 +199,7 @@ describe("os elos que somem sem barulho", () => {
     const fonte = readFileSync("components/inbox/InboxLayout.tsx", "utf8");
     // A GUARDA junto com a tag: `{false && (` deixava a tag na linha seguinte e
     // o caso passava verde com a saída removida da tela.
-    expect(fonte).toMatch(/\{envio\.motivoDaJanela && \(\s*\n\s*<JanelaFechadaAviso/);
+    expect(fonte).toMatch(/\{motivoDaJanela && \(\s*\n\s*<JanelaFechadaAviso/);
     const aviso = readFileSync("components/inbox/JanelaFechadaAviso.tsx", "utf8");
     expect(aviso).toMatch(/type: "template"/);
     expect(aviso).toMatch(/template_name/);
