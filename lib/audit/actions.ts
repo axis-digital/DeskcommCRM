@@ -469,6 +469,10 @@ export const AUDIT_ACTIONS = [
   // feito pelo vigia (`cron/channel-health`), com teto por sessão. Aparece no
   // filtro do painel porque este array É o filtro.
   "channel.session_restarted",
+  // Os administradores foram avisados por e-mail de que a conexão seguia fora do
+  // ar passado o prazo (`lib/channels/aviso-de-queda-por-email.ts`). É também o
+  // marcador de "um e-mail por queda": a linha é gravada ANTES do envio.
+  "channel.queda_avisada_por_email",
   // Duas ações distintas de propósito: `deleted` apagou a linha (canal virgem),
   // `archived` só a escondeu porque conversas/mensagens ainda a referenciam.
   // A auditoria precisa distinguir o que sumiu do que continua no banco.

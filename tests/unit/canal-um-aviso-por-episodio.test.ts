@@ -121,7 +121,9 @@ describe("duas idas e voltas são UM aviso, atualizado", () => {
     expect(await rodada("FAILED", caido())).toBe("avisado");
     expect(itens).toHaveLength(1);
     expect(itens[0]).toMatchObject({ kind: "channel_number_alert", status: "open" });
-    expect(itens[0]?.body).toBe("Nenhuma mensagem entra nem sai por esta conexão até ela voltar.");
+    expect(itens[0]?.body).toBe(
+      "Nenhuma mensagem entra nem sai por esta conexão até ela voltar. Abra Conexões e use Reconectar; se o número foi desvinculado no celular (Aparelhos conectados), será preciso escanear o QR de novo.",
+    );
 
     // Voltou, mas ainda dentro dos 10 minutos: o episódio segue aberto e nada
     // novo entra na Central.

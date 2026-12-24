@@ -140,6 +140,27 @@
       "col": 2,
       "type": "ui",
       "label": "Configurações › Notificações: o que aparece com o celular bloqueado (só admin muda)"
+    },
+    {
+      "id": "vigia_de_canal",
+      "lane": "app",
+      "col": 1,
+      "type": "service",
+      "label": "cron channel-health (5 min): conexão caída abre item crítico; avisarQuedasPorEmail lê os abertos há 30 min ou mais"
+    },
+    {
+      "id": "email_da_queda",
+      "lane": "app",
+      "col": 2,
+      "type": "service",
+      "label": "Marcador na trilha (channel.queda_avisada_por_email) ANTES do envio: 1 e-mail por queda, sem repetir"
+    },
+    {
+      "id": "admins_por_email",
+      "lane": "humano",
+      "col": 3,
+      "type": "ui",
+      "label": "Administradores recebem o e-mail fora do CRM e reconectam o número (Conexões)"
     }
   ],
   "edges": [
@@ -242,6 +263,26 @@
       "from": "config_tela_bloqueada",
       "to": "funil",
       "label": "settings.notificacoes.conteudo_na_tela_bloqueada"
+    },
+    {
+      "from": "central",
+      "to": "vigia_de_canal",
+      "label": "item crítico de queda aberto há 30 min ou mais"
+    },
+    {
+      "from": "vigia_de_canal",
+      "to": "email_da_queda",
+      "label": "prazo vencido, conexão ainda fora do ar"
+    },
+    {
+      "from": "email_da_queda",
+      "to": "admins_por_email",
+      "label": "e-mail por administrador (SMTP ou Resend)"
+    },
+    {
+      "from": "admins_por_email",
+      "to": "vigia_de_canal",
+      "label": "reconectou: o vigia fecha o item e o episódio acaba"
     }
   ]
 }

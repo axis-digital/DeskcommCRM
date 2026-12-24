@@ -60,6 +60,15 @@ vi.mock("@/lib/channels/health", async (importOriginal) => ({
   },
 }));
 
+// O e-mail da queda (`lib/channels/aviso-de-queda-por-email.ts`) roda no fim da rodada e
+// tem teste próprio. Aqui ele sairia pelo dublê de banco abaixo, que só entende a
+// consulta da varredura, e o `warn` dele seria lido como defeito da voz.
+vi.mock("@/lib/channels/aviso-de-queda-por-email", () => ({
+  avisarQuedasPorEmail: async () => ({
+    candidatos: 0, enviados: 0, jaAvisados: 0, semDestinatario: 0, ignorados: 0,
+  }),
+}));
+
 const avisos = vi.fn();
 vi.mock("@/lib/logger", () => ({
   logger: { warn: (...a: unknown[]) => avisos(...a), error: vi.fn(), info: vi.fn(), debug: vi.fn() },
