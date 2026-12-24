@@ -63,6 +63,7 @@ import {
   motivoParaGravar,
   sincronizarSaudeDaConexao,
 } from "@/lib/channels/health";
+import { avisarQuedasPorEmail } from "@/lib/channels/aviso-de-queda-por-email";
 import { restartsEsgotados } from "@/lib/channels/starting-preso";
 import { sincronizarSessaoTravada } from "@/lib/channels/sessao-travada";
 import { normalizarIdioma, type Idioma } from "@/lib/i18n/idiomas";
@@ -579,7 +580,17 @@ async function handle(req: NextRequest): Promise<Response> {
     }
   }
 
-  return ok({ sessoes: sessoes.length, verificadas, ignoradas, ...desfechos }, { requestId });
+  // Quem não está com o CRM aberto só fica sabendo da queda por fora da tela:
+  // passado o prazo, os administradores recebem e-mail. Melhor esforço, nunca lança.
+  const aviso = await avisarQuedasPorEmail(admin);
+  if (aviso.enviados > 0 || aviso.semDestinatario > 0) {
+    logger.info("[channel-health] queda avisada por e-mail", { ...aviso, requestId });
+  }
+
+  return ok(
+    { sessoes: sessoes.length, verificadas, ignoradas, ...desfechos, queda_por_email: aviso },
+    { requestId },
+  );
 }
 
 export const GET = handle;

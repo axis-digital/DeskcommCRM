@@ -489,7 +489,8 @@ export function avisoDaConexao(
     kind: "channel_number_alert",
     severity: "critical",
     title: `WhatsApp "${apelido}" fora do ar (${status})`,
-    body: "Nenhuma mensagem entra nem sai por esta conexão até ela voltar.",
+    body:
+      "Nenhuma mensagem entra nem sai por esta conexão até ela voltar. Abra Conexões e use Reconectar; se o número foi desvinculado no celular (Aparelhos conectados), será preciso escanear o QR de novo.",
     episodio: status,
   };
 }
