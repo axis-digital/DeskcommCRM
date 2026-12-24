@@ -35,7 +35,13 @@ const CANAL = "00000000-0000-4000-8000-0000000000c1";
 const AGORA = new Date("2026-12-23T12:00:00.000Z");
 const minAtras = (min: number) => new Date(AGORA.getTime() - min * 60_000).toISOString();
 
-let tabelas: Record<string, Linha[]>;
+interface Tabelas {
+  agent_inbox_items: Linha[];
+  channel_sessions: Linha[];
+  api_audit_log: Linha[];
+}
+let tabelas: Tabelas;
+const linhasDe = (tabela: string): Linha[] => ((tabelas as unknown as Record<string, Linha[]>)[tabela] ??= []);
 let falhaNoInsert: boolean;
 let ordem: string[];
 
@@ -55,16 +61,16 @@ function bancoFalso() {
         order: () => b,
         limit: (n: number) => ((teto = n), b),
         maybeSingle: () =>
-          Promise.resolve({ data: (tabelas[tabela] ?? []).find((l) => filtros.every((f) => f(l))) ?? null, error: null }),
+          Promise.resolve({ data: linhasDe(tabela).find((l) => filtros.every((f) => f(l))) ?? null, error: null }),
         insert: (linha: Linha) => {
           if (falhaNoInsert) return Promise.resolve({ error: { code: "XX000" } });
           ordem.push(`insert:${String(linha.action)}`);
-          (tabelas[tabela] ??= []).push({ ...linha, created_at: AGORA.toISOString() });
+          linhasDe(tabela).push({ ...linha, created_at: AGORA.toISOString() });
           return Promise.resolve({ error: null });
         },
         then: (ok: (r: unknown) => unknown, ko: (e: unknown) => unknown) =>
           Promise.resolve({
-            data: (tabelas[tabela] ?? []).filter((l) => filtros.every((f) => f(l))).slice(0, teto),
+            data: linhasDe(tabela).filter((l) => filtros.every((f) => f(l))).slice(0, teto),
             error: null,
           }).then(ok, ko),
       };
