@@ -258,6 +258,9 @@ const PASSOS_DEPOIS_DO_PORTAO = [
   "const desfechos",
   "let ignoradas",
   "for (s of sessoes)",
+  // O e-mail da queda também fica abaixo do portão, de propósito: portão ocioso
+  // = nenhuma conexão ativa, e sem conexão ativa não há queda a avisar.
+  "const aviso",
   "return",
 ] as const;
 void PASSOS_DEPOIS_DO_PORTAO;
@@ -583,9 +586,6 @@ async function handle(req: NextRequest): Promise<Response> {
   // Quem não está com o CRM aberto só fica sabendo da queda por fora da tela:
   // passado o prazo, os administradores recebem e-mail. Melhor esforço, nunca lança.
   const aviso = await avisarQuedasPorEmail(admin);
-  if (aviso.enviados > 0 || aviso.semDestinatario > 0) {
-    logger.info("[channel-health] queda avisada por e-mail", { ...aviso, requestId });
-  }
 
   return ok(
     { sessoes: sessoes.length, verificadas, ignoradas, ...desfechos, queda_por_email: aviso },

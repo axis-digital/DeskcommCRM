@@ -7,7 +7,7 @@ const m = vi.hoisted(() => ({
 }));
 
 vi.mock("@/lib/email/roteador", () => ({ emailConfigurado: m.emailConfigurado, sendEmail: m.sendEmail }));
-vi.mock("@/lib/cobranca/emails", () => ({ emailsDosAdmins: m.emailsDosAdmins }));
+vi.mock("@/lib/email/admins-da-organizacao", () => ({ emailsDosAdmins: m.emailsDosAdmins }));
 vi.mock("@/lib/branding/saida", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/branding/saida")>()),
   marcaDaSaida: async () => ({

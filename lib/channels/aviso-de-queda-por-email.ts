@@ -40,7 +40,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 
 import { marcaDaSaida } from "@/lib/branding/saida";
 import { REF_KIND_SESSAO } from "@/lib/channels/health";
-import { emailsDosAdmins } from "@/lib/cobranca/emails";
+import { emailsDosAdmins } from "@/lib/email/admins-da-organizacao";
 import { emailConfigurado, sendEmail } from "@/lib/email/roteador";
 import { buildEmailDaCobranca } from "@/lib/email/templates/cobranca";
 import { env } from "@/lib/env";
@@ -155,6 +155,7 @@ export async function avisarQuedasPorEmail(
   } catch (e) {
     logger.warn("canal.queda_por_email.rodada_falhou", { motivo: e instanceof Error ? e.message : "desconhecido" });
   }
+  if (desfecho.enviados > 0 || desfecho.semDestinatario > 0) logger.info("canal.queda_por_email.rodada", { ...desfecho });
   return desfecho;
 }
 

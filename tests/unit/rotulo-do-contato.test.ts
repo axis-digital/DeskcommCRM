@@ -270,6 +270,12 @@ describe("a sétima cópia não nasce", () => {
       arquivo: "lib/cobranca/indicacao.ts",
       motivo: "ORDEM de `organizations.display_name` recomposta em memória depois do keyset; não é nome de contato",
     },
+    {
+      arquivo: "lib/channels/aviso-de-queda-por-email.ts",
+      trecho: 'const apelido = c.display_name ?? c.phone_number ?? "sem nome";',
+      motivo:
+        "nome da CONEXÃO (channel_sessions) no e-mail de queda para os administradores — a mesma cadeia que o vigia usa para o apelido do aviso na Central (app/api/v1/cron/channel-health/route.ts), nunca nome de contato",
+    },
   ];
 
   /**
