@@ -534,25 +534,28 @@ jobs:
 
       # The parallel database harness runs in part 9. Resolve the published
       # release once, including the parent fallback for forks without releases.
+      # Fork Axis: o repositório não publica releases nem carrega as tags da
+      # upstream, e o passo seguinte reprova com "não consegui saber qual é a
+      # última release publicada". Com a variável CONFERENCIA_KIT_RELEASE, traz
+      # essa tag e a v1.63.0 (piso da conferência) da upstream e a exporta para o
+      # passo seguinte, sem empurrar tag nenhuma para cá (tag `v*` aqui dispararia
+      # o publish-image). Passo separado de propósito: o teste
+      # test-shell-roda-os-validadores-do-kit fixa a forma do passo da upstream.
+      - name: Tags da release de referência (fork sem releases próprias)
+        if: matrix.parte == 9 && vars.CONFERENCIA_KIT_RELEASE != ''
+        env:
+          RELEASE: ${{ vars.CONFERENCIA_KIT_RELEASE }}
+        run: |
+          git fetch -q --no-tags --depth=1 https://github.com/melgarafael/DeskcommCRM \
+            "+refs/tags/${RELEASE}:refs/tags/${RELEASE}" \
+            "+refs/tags/v1.63.0:refs/tags/v1.63.0"
+          echo "CONFERENCIA_KIT_RELEASE=${RELEASE}" >> "$GITHUB_ENV"
+
       - name: Prepare release tags for the parallel database test
         if: matrix.parte == 9
         env:
           GH_TOKEN: ${{ github.token }}
-          CONFERENCIA_KIT_RELEASE: ${{ vars.CONFERENCIA_KIT_RELEASE }}
-        run: |
-          # Fork Axis: o repositório não publica releases nem carrega as tags da
-          # upstream, e o script reprova com "não consegui saber qual é a última
-          # release publicada". Com a variável CONFERENCIA_KIT_RELEASE definida,
-          # traz essa tag e a v1.63.0 (piso da conferência) da upstream, sem
-          # empurrar tag nenhuma para cá (tag `v*` aqui dispararia o publish-image).
-          # Mesmo tratamento do job invariants-majors. Sem a variável (upstream),
-          # nada muda.
-          if [ -n "${CONFERENCIA_KIT_RELEASE:-}" ]; then
-            git fetch -q --no-tags --depth=1 https://github.com/melgarafael/DeskcommCRM \
-              "+refs/tags/${CONFERENCIA_KIT_RELEASE}:refs/tags/${CONFERENCIA_KIT_RELEASE}" \
-              "+refs/tags/v1.63.0:refs/tags/v1.63.0"
-          fi
-          bash scripts/conferir-isolamento-do-kit.sh --prepare-releases >> "$GITHUB_ENV"
+        run: bash scripts/conferir-isolamento-do-kit.sh --prepare-releases >> "$GITHUB_ENV"
 
       # Scripts do kit self-host num repo git descartável (docker/crontab
       # dublados). É o único gate que exercita o update.sh — um erro aqui
