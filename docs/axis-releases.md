@@ -424,3 +424,79 @@ antiga rodando sobre o schema novo **não foi ensaiada**, nem a restauração do
 - O baseline ainda precisa de uma segunda passada: a 1ª suspende o módulo financeiro por posse de
   `channel_comments`. A correção é chamar `fn_normalizar_posse_do_public()` imediatamente antes de
   `fn_reaplicar_modulos_instalados()` no `baseline.sql` (PR próprio, com `pnpm test:db`).
+
+## Produção `c9b141a8b9` — upstream v1.174.1, chaves de IA por organização e agente do host (2026-12-30)
+
+Deploy autorizado pelo dono ("atualize agora") e executado a partir de
+`/root/orca/deployments/deskcomm-main1230-c9b141a8b9/deploy.sh`. Antes: `17c19817ad` (v1.148.0) nos
+três serviços. O salto são 2.282 commits e 56 migrations novas, o maior até aqui (o de 04/12 tinha
+1.249 commits e 48 migrations).
+
+Entrou: PR #110 (o baseline não suspende mais o módulo financeiro por posse de tabela nova) e PR #112
+(upstream v1.174.1). O PR #109 foi só documentação.
+
+- Manutenção: **17:31:42–17:33:38 UTC** (14:31:42–14:33:38 em Fortaleza), 116 segundos; `DEPLOY_OK`.
+- App, worker e scheduler: revision `c9b141a8b985902a34bac26274e44c572f23e0c3`, todos `healthy`, com
+  base upstream `1.174.1` (`42d07dd031`).
+- Imagens: app `sha256:48a2f8596f2a2ca8c73a1f73a92a7fee0da1de7c27eeb3a2ccadb966c1181f9e`,
+  worker `sha256:a63ea7fa5ba66f187165af5a0a1c069ef715ee45d2d085efc771e8ab6330efcd`,
+  scheduler `sha256:26c19246366c9ca018283028b77725a2f5a1a3b2d262beb3552e59a17c7a2602`.
+- CI da `main`: `ci`, `e2e` e `Publicar imagem Docker (GHCR)` em `success` para este SHA (24/12). As
+  imagens só foram fixadas depois de conferir `org.opencontainers.image.revision` igual ao SHA e
+  arquitetura `amd64`.
+- Preflight: o compose da v1.174.1 é idêntico ao da v1.148.0 (só mudam imagens e schema) e o
+  `manutencao.sh` também. O compose novo resolveu com o `.env` atual, sem variável obrigatória nova.
+- Ensaio, duas vezes, em cópia da produção (Postgres sem rede; dump de 411 MB em 31 s): restore sem
+  erro (cerca de 96 s), baseline em 32–34 s, **sem segunda passada** (o PR #110 resolveu a posse de
+  `channel_comments`), contagens centrais iguais, integridade em zero, nenhum módulo suspenso.
+- Forma do schema, antes e depois: tabelas 262 → 265, funções 798 → 829 e triggers 301 → 308. Em
+  produção a forma ficou **idêntica** à do ensaio (o `deploy.sh` compara).
+- Backup fresco: `/root/backups/deskcomm/main1230-c9b141a8b9/predeploy-final.dump` (430 MB).
+  Contagens centrais preservadas depois do baseline.
+- Saúde pública: versão `1.174.1`; `/` 200 e `/app` 307. A primeira chamada pública de saúde estourou
+  20 s e a seguinte passou (igual a 14/12). Nenhum erro no app, no worker e no scheduler. O Realtime do
+  Supabase tem ruído só às 17:31 e às 17:33 (parada e partida) e zero depois das 17:34. As mensagens
+  de WhatsApp voltaram a fluir às 17:33. Sem prova de tela (login não testado) e sem acompanhamento
+  da primeira hora.
+
+**Como voltar:** os pins anteriores estão em `pins.immediately-before.yml`, na pasta do backup, e o
+`deploy.sh` os grava **antes** de parar o CRM (a pendência do kit de 14/12 está resolvida). O compose
+anterior é o snapshot `/root/orca/deployments/deskcomm-main1214-17c19817ad/`. O banco volta pelo
+`predeploy-final.dump`. O `deploy.sh` só roda com `DEPLOY_CONFIRMADO=sim`.
+
+**As chaves de IA da instalação saíram do `.env`.** `ANTHROPIC_API_KEY` e `OPENROUTER_API_KEY` foram
+esvaziadas (as outras três variáveis de IA já estavam vazias) e `app` e `worker` foram recriados às
+17:30:35 UTC (14 s), antes do deploy. Regra do dono: cada organização cadastra a sua chave em IA ›
+Credenciais. Nos 30 dias anteriores só a Axis usou a chave da instalação: 39 chamadas pelo
+OpenRouter, todas `transcricao_de_audio` com erro 402 e custo zero. As demais organizações não tinham
+chave própria nem chamadas. A medida vem de `llm_calls`; consumo fora dessa tabela não foi medido.
+
+**Transcrição de áudio (achado).** Quem ouve o áudio é uma escada
+(`lib/messaging/media/escada-de-transcricao.ts`). O login do ChatGPT (`openai-assinatura`) é invisível
+ao resolvedor de chaves e não transcreve áudio; sem chave OpenAI ou OpenRouter própria, o áudio
+falha. A opção por organização "Serviço compatível com OpenAI" existe desde a v1.158.0 e depende da
+coluna `ai_purpose_bindings.languages`, que este deploy criou. O áudio só é transcrito sozinho em
+conversa sob agente de IA; fora disso fica `skipped` até alguém clicar em Transcrever. A configuração
+da Axis (OpenRouter, modelo gratuito `fish-audio/transcribe-2-pro:free`) é feita pela tela e está
+pendente.
+
+**O rodapé "Versão" e o agente do host.** O cron `*/5 * * * *` executa o `agent.sh` de
+`/root/worktrees/deskcomm-agente-main`. Esse worktree **tinha sido removido**: o último batimento foi
+em 29/12 às 20:55:04 UTC e o cron, que descarta a saída, falhou em silêncio por cerca de 21 horas. O
+banco ficou em `v1.148.0` e o rodapé mostrava "Execução não confirmada" (a regra em
+`lib/system/runtime-identity.ts` só confirma uma observação com menos de 15 minutos). Correção: o
+worktree foi recriado em HEAD destacado em `c9b141a8b9` e o `agent.sh` rodou uma vez; o cron voltou a
+bater sozinho (17:45:05 UTC), `system_version` ficou em `v1.174.1` com 0 problemas e a identidade em
+`confirmed`. A causa da remoção do worktree não foi apurada.
+
+**Fragilidade:** o cron depende de um worktree git que alguém pode remover, e quando o kit mudar na
+`main` o worktree precisa ser atualizado à mão. Duas saídas a avaliar: apontar o cron para o
+`agent.sh` do snapshot do deploy (`source-<sha>/hostgator-setup-kit/`), que não é worktree, ou alertar
+quando `agent_last_seen_at` passar de 15 minutos.
+
+**Pendências:**
+
+- Prova de tela: login e rodapé no navegador.
+- Configurar a transcrição da Axis pela tela e testar com um áudio novo.
+- Decidir por quanto tempo manter o dump de `main1230-c9b141a8b9` (disco em 87%).
+- Verificar se o WAHA reenvia os webhooks recebidos durante os 116 s de manutenção (não verificado).
