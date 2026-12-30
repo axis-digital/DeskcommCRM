@@ -415,27 +415,46 @@ export async function deriveMessageMedia(row: EventRow): Promise<HandlerResult> 
         // `lib/messaging/media/escada-de-transcricao.ts` decide o degrau. Esse
         // caminho é o de HOJE e não muda.
         //
-        // Imagem e documento não têm escada nenhuma atrás: sem credencial não
-        // existe quem descreva a foto. Deixar o erro subir custava 5 tentativas
+        // Imagem não tem escada nenhuma atrás: sem credencial não existe quem
+        // descreva a foto. Deixar o erro subir custava 5 tentativas
         // com espera de 2^n minutos, `media_derived_status` nulo segurando o
         // turno até o teto e nenhum aviso na Central — o defeito do #5862.
         // Agora encerra aqui, na PRIMEIRA passada, com `failed` + aviso.
+        //
+        // Documento (PDF) é a exceção: `extractPdfText` lê o texto sem modelo de
+        // IA, então a organização sem chave própria lê o PDF do mesmo jeito que
+        // quem tem. Exigir credencial dele só trocava o texto do PDF por `failed`
+        // (e por um aviso na Central a cada arquivo) numa organização que nunca
+        // cadastrou IA, o que é o estado normal de quem traz a própria chave.
         //
         // Erro que NÃO é falta de credencial (banco fora, org inexistente)
         // continua subindo e virando nova tentativa, como antes.
         const semCredencial = erroDeConfiguracao(err);
         const temEscadaDeTranscricao = msg.type === "audio" || msg.type === "video";
-        if (semCredencial && !temEscadaDeTranscricao) {
+        const naoUsaModelo = msg.type === "document";
+        if (semCredencial && !temEscadaDeTranscricao && !naoUsaModelo) {
           return encerrarSemCredencial(err);
         }
         if (!semCredencial) {
           throw err;
         }
-        logger.warn("[media-derive] org sem credencial LLM utilizavel, mas midia e audio/video; prosseguindo para escada de transcricao", {
+        const contexto = {
           organization_id: row.organization_id,
           media_type: msg.type,
           error: err instanceof Error ? err.message : String(err),
-        });
+        };
+        if (naoUsaModelo) {
+          // Estado normal de quem não cadastrou chave: registro, não alerta.
+          logger.info(
+            "[media-derive] org sem credencial LLM utilizavel; documento nao usa modelo, prosseguindo",
+            contexto,
+          );
+        } else {
+          logger.warn(
+            "[media-derive] org sem credencial LLM utilizavel, mas midia e audio/video; prosseguindo para escada de transcricao",
+            contexto,
+          );
+        }
         llm = null;
       }
     }

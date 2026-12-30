@@ -189,15 +189,15 @@ beforeEach(() => {
   resolveOrgLlmConfigMock.mockReset();
 });
 
-describe("imagem e documento sem credencial: desfecho na PRIMEIRA passada", () => {
-  it.each(["image", "document"])(
+describe("imagem sem credencial: desfecho na PRIMEIRA passada", () => {
+  it.each(["image"])(
     "a %s termina em failed com motivo e aviso na Central, na primeira tentativa",
     async (tipo) => {
       estado.mensagens = [
         mensagem({
           type: tipo,
-          media_mime: tipo === "document" ? "application/pdf" : "image/jpeg",
-          media_storage_path: `orgA/convA/msg1.${tipo === "document" ? "pdf" : "jpg"}`,
+          media_mime: "image/jpeg",
+          media_storage_path: "orgA/convA/msg1.jpg",
         }),
       ];
       resolveOrgLlmConfigMock.mockRejectedValue(semCredencial());
@@ -230,7 +230,7 @@ describe("imagem e documento sem credencial: desfecho na PRIMEIRA passada", () =
         kind: "midia_nao_lida",
         severity: "warn",
       });
-      expect(String(aviso.title)).toContain(tipo === "image" ? "imagem" : "documento");
+      expect(String(aviso.title)).toContain("imagem");
       expect(String(aviso.body)).toContain(MOTIVO_SEM_CREDENCIAL);
       expect(String(aviso.body)).toContain(CONSEQUENCIA_SEM_CREDENCIAL);
       expect(String(aviso.body)).toContain(ORIENTACAO_SEM_CREDENCIAL);
@@ -288,6 +288,74 @@ describe("imagem e documento sem credencial: desfecho na PRIMEIRA passada", () =
       status: "error",
       detail: "503 Service Unavailable",
     });
+    expect(estado.atualizacoes).toHaveLength(0);
+    expect(estado.inseridos).toHaveLength(0);
+  });
+});
+
+describe("documento (PDF) não exige credencial: ler o texto não usa modelo de IA", () => {
+  function pdf(): Linha {
+    return mensagem({
+      type: "document",
+      media_mime: "application/pdf",
+      media_storage_path: "orgA/convA/msg1.pdf",
+    });
+  }
+
+  function credencialDaOrganizacao() {
+    return {
+      provider: "openai",
+      apiKey: "sk-test",
+      origemDaChave: "credencial_da_organizacao",
+      defaultModel: "gpt-5",
+      params: {},
+      enabledModels: [],
+      orcamento: { modo: "off", tetoCents: 0, efetivoEm: null, limiarPct: 80 },
+      orcamentoIndisponivelPorque: null,
+      baseUrl: null,
+      visionModels: [],
+    };
+  }
+
+  it("PDF sem credencial é lido e grava ready, sem aviso e sem o desfecho de falha", async () => {
+    estado.mensagens = [pdf()];
+    resolveOrgLlmConfigMock.mockRejectedValue(semCredencial());
+    deriveMock.mockResolvedValue("texto do pdf");
+
+    const r = await deriveMessageMedia(evento(0) as never);
+
+    // `extractPdfText` não chama modelo: a falta de chave não pode impedir a leitura.
+    expect(r).toEqual({ consumer_key: "media_derive_v1", status: "ok" });
+    expect(deriveMock).toHaveBeenCalledOnce();
+    expect(ultimaAtualizacao()).toMatchObject({
+      media_derived_status: "ready",
+      media_derived_text: "texto do pdf",
+    });
+    expect(JSON.stringify(estado.atualizacoes)).not.toContain(MOTIVO_SEM_CREDENCIAL);
+    expect(estado.inseridos).toHaveLength(0);
+  });
+
+  it("PDF com credencial segue sendo lido como antes (controle)", async () => {
+    estado.mensagens = [pdf()];
+    resolveOrgLlmConfigMock.mockResolvedValue(credencialDaOrganizacao());
+    deriveMock.mockResolvedValue("texto do pdf");
+
+    const r = await deriveMessageMedia(evento(0) as never);
+
+    expect(r).toEqual({ consumer_key: "media_derive_v1", status: "ok" });
+    expect(ultimaAtualizacao()).toMatchObject({ media_derived_status: "ready" });
+  });
+
+  it("erro que NÃO é falta de credencial continua retentável também no documento", async () => {
+    estado.mensagens = [pdf()];
+    resolveOrgLlmConfigMock.mockRejectedValue(new Error("connection refused"));
+
+    const r = await deriveMessageMedia(evento(0) as never);
+
+    // O par do primeiro caso: sem ele, "engolir todo erro de resolução no
+    // documento" passaria verde.
+    expect(r).toMatchObject({ consumer_key: "media_derive_v1", status: "error" });
+    expect(deriveMock).not.toHaveBeenCalled();
     expect(estado.atualizacoes).toHaveLength(0);
     expect(estado.inseridos).toHaveLength(0);
   });
