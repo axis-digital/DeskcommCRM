@@ -5,6 +5,7 @@
  * mesma interface para self-host em Apple Silicon (fora deste MVP).
  */
 import { custoDeAudioCents, type TokenUsage } from "@/lib/agent-engine/edge/llm/pricing";
+import { limparMarcasDeFalante } from "@/lib/messaging/media/limpar-marcas-de-falante";
 
 export interface TranscriptionProvider {
   transcribe(audio: Buffer, mime: string): Promise<string>;
@@ -185,7 +186,7 @@ export function apiTranscriptionProvider(
     // O preço da OpenAI só vale para pedido que FOI à OpenAI: um servidor
     // compatível (Groq, local) que aceite o nome `whisper-1` cobra outra coisa.
     const porDuracao = base === DEFAULT_BASE ? custoDeAudioCents(model, json.usage?.seconds) : null;
-    return { texto: json.text ?? "", uso: null, custoCents: informado ?? porDuracao };
+    return { texto: limparMarcasDeFalante(json.text ?? ""), uso: null, custoCents: informado ?? porDuracao };
   };
   return {
     transcribe: async (audio, mime) => (await transcrever(audio, mime)).texto,
